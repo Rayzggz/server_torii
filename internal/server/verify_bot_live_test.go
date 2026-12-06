@@ -24,6 +24,8 @@ var liveCrawlers = []struct {
 	{"Bingbot", "157.55.39.1", "Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)"},
 	{"Applebot", "17.58.98.1", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.1.1 Safari/605.1.15 (Applebot/0.1; +http://www.apple.com/go/applebot)"},
 	{"YandexBot", "5.255.253.1", "Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)"},
+	{"PetalBot", "114.119.128.10", "Mozilla/5.0 (compatible;PetalBot;+https://webmaster.petalsearch.com/site/petalbot)"},
+	{"Yeti", "125.209.235.169", "Mozilla/5.0 (compatible; Yeti/1.1; +https://naver.me/spd)"},
 }
 
 // requireCrawlerDNS skips, rather than fails, when this machine cannot verify the address itself.
@@ -177,6 +179,9 @@ var fakeCrawlers = []struct {
 	{"YandexBot from a Yandex frontend (ya.ru)", "5.255.255.242", liveCrawlers[3].ua},
 	{"Baiduspider from Google Public DNS", "8.8.8.8", "Mozilla/5.0 (compatible; Baiduspider/2.0; +http://www.baidu.com/search/spider.html)"},
 	{"Sogou spider from Google Public DNS", "8.8.8.8", "Sogou web spider/4.0(+http://www.sogou.com/docs/help/webmasters.htm#07)"},
+	// A rentable Huawei Cloud server in PetalBot's address range: its reverse DNS resolves back to it.
+	{"PetalBot from a Huawei Cloud server (hwclouds-dns.com)", "114.119.130.1", liveCrawlers[4].ua},
+	{"Yeti from the Naver Cloud website (no reverse DNS)", "110.165.28.14", liveCrawlers[5].ua},
 }
 
 func TestVerifyBotLiveBlocksFakeCrawlers(t *testing.T) {
