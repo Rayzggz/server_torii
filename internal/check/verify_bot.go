@@ -31,6 +31,11 @@ func VerifyBot(reqData request.UserRequest, ruleSet *config.RuleSet, decision *a
 		bot, exptractRDNS = "sogou", []string{"sogou.com"}
 	case strings.Contains(ua, "applebot") && ruleSet.VerifyBotRule.Verifies("apple"):
 		bot, exptractRDNS = "apple", []string{"apple.com"}
+	case strings.Contains(ua, "petalbot") && ruleSet.VerifyBotRule.Verifies("petal"):
+		bot, exptractRDNS = "petal", []string{"petalsearch.com"}
+	case strings.Contains(ua, "yeti/") && ruleSet.VerifyBotRule.Verifies("naver"):
+		// Yeti/<version>, not the bare word: other user agents that contain "yeti" would be blocked.
+		bot, exptractRDNS = "naver", []string{"naver.com"}
 	default:
 		return
 	}

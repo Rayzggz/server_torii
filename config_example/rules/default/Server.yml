@@ -90,10 +90,11 @@ http_flood:
     - "300/5m"
   failure_block_duration: 20m
 # A client that claims to be one of these crawlers is let through when DNS confirms the claim
-# and blocked when it does not. Crawlers: google, bing, baidu, yandex, sogou, apple.
+# and blocked when it does not. Crawlers: google, bing, baidu, yandex, sogou, apple,
+# petal (Huawei Petal Search), naver.
 verify_bot:
   enabled: true
-  bots: [google, bing, baidu, yandex, sogou, apple]
+  bots: [google, bing, baidu, yandex, sogou, apple, petal, naver]
 # Judges every request by itself: a client whose User-Agent names a current Chrome, Edge,
 # Firefox or Safari, and whose request cannot have come from that browser, gets the action.
 # It finds clients that only copied a User-Agent, not ones that imitate a browser completely.
