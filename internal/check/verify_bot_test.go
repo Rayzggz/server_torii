@@ -119,3 +119,48 @@ func TestVerifyBotWithoutAVerifierDoesNothing(t *testing.T) {
 		t.Fatalf("decision = (%v, %v), want the request to continue", decision.State, decision.Verdict)
 	}
 }
+
+// An AI crawler of a kind the site verifies is let through from an address its operator publishes
+// for it. Any other claim is left to the checks that follow rather than blocked: the lists ship
+// with Torii and age, and some operators publish none. 216.73.216.10 is in a network Anthropic
+// publishes for ClaudeBot, Claude-SearchBot and Claude-User.
+func TestVerifyBotAICrawlers(t *testing.T) {
+	const (
+		anthropic       = "216.73.216.10"
+		claudeBot       = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)"
+		claudeSearchBot = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-SearchBot/1.0; +claudebot@anthropic.com)"
+		claudeUser      = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +Claude-User@anthropic.com)"
+		metaWebIndexer  = "meta-webindexer/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)"
+	)
+	searchOnly := &config.RuleSet{VerifyBotRule: &config.VerifyBotRule{Enabled: true, Bots: map[string]bool{"ai_search": true}}}
+	tests := []struct {
+		name, ua, ip string
+		ruleSet      *config.RuleSet
+		verified     bool
+	}{
+		{"training crawler", claudeBot, anthropic, allBotsRuleSet(), true},
+		{"search crawler", claudeSearchBot, anthropic, allBotsRuleSet(), true},
+		{"fetch for a user", claudeUser, anthropic, allBotsRuleSet(), true},
+		{"address not published", claudeSearchBot, "192.0.2.1", allBotsRuleSet(), false},
+		{"kind not verified", claudeBot, anthropic, searchOnly, false},
+		{"operator publishes no addresses", metaWebIndexer, anthropic, allBotsRuleSet(), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			marker := &recordingMarker{}
+			reqData := request.UserRequest{RemoteIP: tt.ip, UserAgent: tt.ua, FeatureControl: feature.VerifyBot.ControlMask()}
+			decision := action.NewDecision()
+			VerifyBot(reqData, tt.ruleSet, decision, &state.Runtime{TrafficMarker: marker})
+			wantState, wantMarked := action.Continue, 0
+			if tt.verified {
+				wantState, wantMarked = action.Done, 1
+			}
+			if decision.State != wantState || decision.Verdict != action.VerdictAllow {
+				t.Fatalf("decision = (%v, %v), want (%v, allow)", decision.State, decision.Verdict, wantState)
+			}
+			if len(marker.neutral) != wantMarked {
+				t.Fatalf("marked neutral: %v", marker.neutral)
+			}
+		})
+	}
+}

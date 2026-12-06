@@ -148,6 +148,7 @@ func TestEvalMissingData(t *testing.T) {
 		{`http.connection.requests eq 0`, true},
 		{`tls.version eq ""`, true},
 		{`tls.alpn eq ""`, true},
+		{`torii.ai_bot eq ""`, true},
 	}
 	for _, tc := range cases {
 		prog, err := Compile(tc.expr, nil)
@@ -197,6 +198,7 @@ func TestCompileErrors(t *testing.T) {
 		{`starts_with(http.host "a")`, `expected ","`},
 		{`http.request.headers eq "a"`, `expected "["`},
 		{`torii.browser_evidence eq "a"`, "cannot be used with boolean values"},
+		{`torii.ai_bot`, "expected a comparison operator"},
 		{`len(http.host) gt x`, "expected an integer"},
 		{`http.host eq "a" @`, "unexpected character"},
 	}
@@ -272,5 +274,44 @@ func TestBrowserIntegrityFields(t *testing.T) {
 	}
 	if _, err := Compile("torii.browser_integrity.no_such_rule", nil); err == nil {
 		t.Error("a rule that does not exist is accepted as a field")
+	}
+}
+
+// torii.ai_bot says what the AI crawler a User-Agent names fetches pages for. It reads the
+// User-Agent only: a client that merely claims to be a training crawler is taken for one too.
+// 216.73.216.10 is in a network Anthropic publishes for its crawlers.
+func TestAIBotField(t *testing.T) {
+	const (
+		claudeBot  = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)"
+		claudeUser = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +Claude-User@anthropic.com)"
+		chrome     = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
+		// The rule of the example configuration.
+		training = `torii.ai_bot eq "training"`
+	)
+	tests := []struct {
+		name, ua, ip string
+		category     string
+	}{
+		{"training crawler from its operator", claudeBot, "216.73.216.10", "training"},
+		{"training crawler from elsewhere", claudeBot, "192.0.2.1", "training"},
+		{"user fetcher", claudeUser, "216.73.216.10", "user"},
+		{"browser", chrome, "216.73.216.10", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := NewContext(&request.UserRequest{RemoteIP: tt.ip, Uri: "/", UserAgent: tt.ua}, nil)
+			for expr, want := range map[string]bool{
+				`torii.ai_bot eq "` + tt.category + `"`: true,
+				training:                                tt.category == "training",
+			} {
+				prog, err := Compile(expr, nil)
+				if err != nil {
+					t.Fatalf("%s: %v", expr, err)
+				}
+				if got := prog.Eval(ctx); got != want {
+					t.Errorf("%s = %v, want %v", expr, got, want)
+				}
+			}
+		})
 	}
 }

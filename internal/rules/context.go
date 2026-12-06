@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path"
+	"server_torii/internal/aibot"
 	"server_torii/internal/integrity"
 	"server_torii/internal/request"
 	"strconv"
@@ -37,6 +38,9 @@ type Context struct {
 
 	helloDone bool
 	hello     integrity.ClientHello
+
+	aiBotDone bool
+	aiBot     *aibot.Bot
 }
 
 // NewContext builds an evaluation context; evidence may be nil.
@@ -151,4 +155,22 @@ func (c *Context) clientHello() integrity.ClientHello {
 		c.hello = integrity.ReportedClientHello(c.req.Headers)
 	}
 	return c.hello
+}
+
+// aiBotNamed returns the AI crawler the User-Agent names, or nil.
+func (c *Context) aiBotNamed() *aibot.Bot {
+	if !c.aiBotDone {
+		c.aiBotDone = true
+		c.aiBot = aibot.Identify(c.req.UserAgent)
+	}
+	return c.aiBot
+}
+
+// aiBotCategory returns what the AI crawler the User-Agent names fetches pages for, or "" when
+// it names none.
+func (c *Context) aiBotCategory() string {
+	if bot := c.aiBotNamed(); bot != nil {
+		return string(bot.Category)
+	}
+	return ""
 }
