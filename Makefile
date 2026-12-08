@@ -1,4 +1,4 @@
-.PHONY: all build tidy clean install uninstall reinstall test-e2e test-e2e-nginx upgrade
+.PHONY: all build tidy aibot-ranges clean install uninstall reinstall test-e2e test-e2e-nginx upgrade
 
 all: build
 
@@ -6,6 +6,11 @@ all: build
 # after adding or removing imports, then commit both files.
 tidy:
 	go mod tidy
+
+# Download the address lists the operators of AI crawlers publish into internal/aibot/ranges.
+# Commit the lists that changed: Torii ships them.
+aibot-ranges:
+	go generate ./internal/aibot
 
 # Short commit hash (plus "-dirty" for uncommitted changes), shown by the
 # health check. Empty outside a git checkout; the binary then falls back to
