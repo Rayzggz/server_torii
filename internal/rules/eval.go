@@ -84,6 +84,12 @@ var fields = map[string]fieldNode{
 	"tls.groups":                stringField(func(ctx *Context) string { return ctx.clientHello().Groups }),
 	"tls.alpn":                  stringField(func(ctx *Context) string { return ctx.clientHello().ALPN }),
 	"torii.browser_evidence":    {k: kindBool, get: func(ctx *Context) value { return value{b: ctx.browserEvidence()} }},
+	// What the AI crawler the User-Agent names fetches pages for: "training", "search" or "user".
+	// It reads the User-Agent only; verify_bot checks the address of a crawler.
+	"torii.ai_bot": stringField((*Context).aiBotCategory),
+	// The crawler itself, as its operator writes it, such as "GPTBot", and who runs it, such as "openai".
+	"torii.ai_bot.name":     stringField((*Context).aiBotName),
+	"torii.ai_bot.operator": stringField((*Context).aiBotOperator),
 }
 
 // integrityFieldPrefix starts the fields that say whether the request breaks a rule of package

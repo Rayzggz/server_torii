@@ -148,6 +148,9 @@ func TestEvalMissingData(t *testing.T) {
 		{`http.connection.requests eq 0`, true},
 		{`tls.version eq ""`, true},
 		{`tls.alpn eq ""`, true},
+		{`torii.ai_bot eq ""`, true},
+		{`torii.ai_bot.name eq ""`, true},
+		{`torii.ai_bot.operator eq ""`, true},
 	}
 	for _, tc := range cases {
 		prog, err := Compile(tc.expr, nil)
@@ -197,6 +200,10 @@ func TestCompileErrors(t *testing.T) {
 		{`starts_with(http.host "a")`, `expected ","`},
 		{`http.request.headers eq "a"`, `expected "["`},
 		{`torii.browser_evidence eq "a"`, "cannot be used with boolean values"},
+		{`torii.ai_bot`, "expected a comparison operator"},
+		{`torii.ai_bot.name`, "expected a comparison operator"},
+		{`torii.ai_bot.operator`, "expected a comparison operator"},
+		{`torii.ai_bot.token eq "GPTBot"`, `unknown field "torii.ai_bot.token"`},
 		{`len(http.host) gt x`, "expected an integer"},
 		{`http.host eq "a" @`, "unexpected character"},
 	}
@@ -272,5 +279,95 @@ func TestBrowserIntegrityFields(t *testing.T) {
 	}
 	if _, err := Compile("torii.browser_integrity.no_such_rule", nil); err == nil {
 		t.Error("a rule that does not exist is accepted as a field")
+	}
+}
+
+// torii.ai_bot says what the AI crawler a User-Agent names fetches pages for. It reads the
+// User-Agent only: a client that merely claims to be a training crawler is taken for one too.
+// 216.73.216.10 is in a network Anthropic publishes for its crawlers.
+func TestAIBotField(t *testing.T) {
+	const (
+		claudeBot  = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)"
+		claudeUser = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +Claude-User@anthropic.com)"
+		chrome     = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
+		// The rule of the example configuration.
+		training = `torii.ai_bot eq "training"`
+	)
+	tests := []struct {
+		name, ua, ip string
+		category     string
+	}{
+		{"training crawler from its operator", claudeBot, "216.73.216.10", "training"},
+		{"training crawler from elsewhere", claudeBot, "192.0.2.1", "training"},
+		{"user fetcher", claudeUser, "216.73.216.10", "user"},
+		{"browser", chrome, "216.73.216.10", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := NewContext(&request.UserRequest{RemoteIP: tt.ip, Uri: "/", UserAgent: tt.ua}, nil)
+			for expr, want := range map[string]bool{
+				`torii.ai_bot eq "` + tt.category + `"`: true,
+				training:                                tt.category == "training",
+			} {
+				prog, err := Compile(expr, nil)
+				if err != nil {
+					t.Fatalf("%s: %v", expr, err)
+				}
+				if got := prog.Eval(ctx); got != want {
+					t.Errorf("%s = %v, want %v", expr, got, want)
+				}
+			}
+		})
+	}
+}
+
+// torii.ai_bot.name and torii.ai_bot.operator say which AI crawler the User-Agent names and who
+// runs it, beside what torii.ai_bot says it fetches pages for.
+func TestAIBotNameAndOperatorFields(t *testing.T) {
+	const (
+		gptBot      = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.4; +https://openai.com/gptbot"
+		chatGPTUser = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot"
+		claudeAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-Agent/1.0) Chrome/154.0.0.0 Safari/537.36"
+		metaAgent   = "meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)"
+		chrome      = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
+		googlebot   = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+		// Part of the rule of the example configuration.
+		openAIUser = `torii.ai_bot.operator eq "openai" and torii.ai_bot eq "user"`
+	)
+	tests := []struct {
+		name, ua, expr string
+		want           bool
+	}{
+		{"name", gptBot, `torii.ai_bot.name eq "GPTBot"`, true},
+		{"name in another case", gptBot, `torii.ai_bot.name eq "gptbot"`, false},
+		{"name of a User-Agent in another case", "GPTBOT/1.4", `torii.ai_bot.name eq "GPTBot"`, true},
+		{"name in lower case as Meta writes it", metaAgent, `torii.ai_bot.name eq "meta-externalagent"`, true},
+		{"another name", chatGPTUser, `torii.ai_bot.name eq "GPTBot"`, false},
+		{"name in a set", claudeAgent, `torii.ai_bot.name in {"Claude-User" "Claude-Agent"}`, true},
+		{"operator", gptBot, `torii.ai_bot.operator eq "openai"`, true},
+		{"operator of Meta", metaAgent, `torii.ai_bot.operator eq "meta"`, true},
+		{"another operator", claudeAgent, `torii.ai_bot.operator eq "openai"`, false},
+		{"operator in another case", gptBot, `torii.ai_bot.operator eq "OpenAI"`, false},
+		{"operator and kind", chatGPTUser, openAIUser, true},
+		{"operator and another kind", gptBot, openAIUser, false},
+		{"another operator and kind", claudeAgent, openAIUser, false},
+		{"kind but one crawler", gptBot, `torii.ai_bot eq "training" and torii.ai_bot.name ne "GPTBot"`, false},
+		{"no name for a browser", chrome, `torii.ai_bot.name eq ""`, true},
+		{"no operator for a browser", chrome, `torii.ai_bot.operator eq ""`, true},
+		{"no name for a search engine", googlebot, `torii.ai_bot.name eq ""`, true},
+		{"no operator for a search engine", googlebot, `torii.ai_bot.operator eq ""`, true},
+		{"no name without a User-Agent", "", `torii.ai_bot.name eq "" and torii.ai_bot.operator eq ""`, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			prog, err := Compile(tt.expr, nil)
+			if err != nil {
+				t.Fatalf("%s: %v", tt.expr, err)
+			}
+			req := &request.UserRequest{RemoteIP: "192.0.2.1", Uri: "/", UserAgent: tt.ua}
+			if got := prog.Eval(NewContext(req, nil)); got != tt.want {
+				t.Errorf("%s = %v, want %v", tt.expr, got, tt.want)
+			}
+		})
 	}
 }

@@ -194,3 +194,200 @@ func TestVerifyBotWithoutAVerifierDoesNothing(t *testing.T) {
 		t.Fatalf("decision = (%v, %v), want the request to continue", decision.State, decision.Verdict)
 	}
 }
+
+// An AI crawler of a kind the site verifies is let through from an address its operator publishes
+// for it. Any other claim is left to the checks that follow rather than blocked: the lists ship
+// with Torii and age, and some operators publish none. 216.73.216.10 is in a network Anthropic
+// publishes for ClaudeBot, Claude-SearchBot and Claude-User.
+func TestVerifyBotAICrawlers(t *testing.T) {
+	const (
+		anthropic       = "216.73.216.10"
+		claudeBot       = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)"
+		claudeSearchBot = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-SearchBot/1.0; +claudebot@anthropic.com)"
+		claudeUser      = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +Claude-User@anthropic.com)"
+		metaWebIndexer  = "meta-webindexer/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)"
+	)
+	searchOnly := &config.RuleSet{VerifyBotRule: &config.VerifyBotRule{Enabled: true, Bots: map[string]bool{"ai_search": true}}}
+	tests := []struct {
+		name, ua, ip string
+		ruleSet      *config.RuleSet
+		verified     bool
+	}{
+		{"training crawler", claudeBot, anthropic, allBotsRuleSet(), true},
+		{"search crawler", claudeSearchBot, anthropic, allBotsRuleSet(), true},
+		{"fetch for a user", claudeUser, anthropic, allBotsRuleSet(), true},
+		{"address not published", claudeSearchBot, "192.0.2.1", allBotsRuleSet(), false},
+		{"kind not verified", claudeBot, anthropic, searchOnly, false},
+		{"operator publishes no addresses", metaWebIndexer, anthropic, allBotsRuleSet(), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			marker := &recordingMarker{}
+			reqData := request.UserRequest{RemoteIP: tt.ip, UserAgent: tt.ua, FeatureControl: feature.VerifyBot.ControlMask()}
+			decision := action.NewDecision()
+			VerifyBot(reqData, tt.ruleSet, decision, &state.Runtime{TrafficMarker: marker})
+			wantState, wantMarked := action.Continue, 0
+			if tt.verified {
+				wantState, wantMarked = action.Done, 1
+			}
+			if decision.State != wantState || decision.Verdict != action.VerdictAllow {
+				t.Fatalf("decision = (%v, %v), want (%v, allow)", decision.State, decision.Verdict, wantState)
+			}
+			if len(marker.neutral) != wantMarked {
+				t.Fatalf("marked neutral: %v", marker.neutral)
+			}
+		})
+	}
+}
+
+// A crawler in verify_bot.block is blocked by its User-Agent alone, even at an address its operator
+// publishes for it; the other crawlers are verified as before. 20.171.206.10 is in a network OpenAI
+// publishes for GPTBot, 216.73.216.10 in one Anthropic publishes for ClaudeBot and Claude-SearchBot.
+func TestVerifyBotBlocksAICrawlers(t *testing.T) {
+	const (
+		openAI          = "20.171.206.10"
+		anthropic       = "216.73.216.10"
+		elsewhere       = "192.0.2.1"
+		gptBot          = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.4; +https://openai.com/gptbot"
+		claudeBot       = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)"
+		claudeSearchBot = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-SearchBot/1.0; +claudebot@anthropic.com)"
+		chatGPTUser     = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot"
+		metaAgent       = "meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)"
+		chrome          = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
+	)
+	set := func(names ...string) map[string]bool {
+		m := map[string]bool{}
+		for _, name := range names {
+			m[name] = true
+		}
+		return m
+	}
+	const (
+		passed   = "left to the checks that follow"
+		verified = "let through"
+		blocked  = "blocked"
+	)
+	tests := []struct {
+		name, ua, ip string
+		bots, block  map[string]bool
+		want         string
+		note         string
+	}{
+		{"kind, published address", claudeBot, anthropic, set("ai_search"), set("ai_training"), blocked, "ClaudeBot: blocked by verify_bot.block"},
+		{"kind, other address", claudeBot, elsewhere, set("ai_search"), set("ai_training"), blocked, "ClaudeBot: blocked by verify_bot.block"},
+		{"kind, no published addresses", metaAgent, elsewhere, nil, set("ai_training"), blocked, "meta-externalagent: blocked by verify_bot.block"},
+		{"kind, client address unknown", claudeBot, "", nil, set("ai_training"), blocked, "ClaudeBot: blocked by verify_bot.block"},
+		{"other kind", claudeSearchBot, anthropic, set("ai_search"), set("ai_training"), verified, ""},
+
+		{"crawler of a kind in bots", gptBot, openAI, set("ai_training"), set("gptbot"), blocked, "GPTBot: blocked by verify_bot.block"},
+		{"rest of the kind in bots", claudeBot, anthropic, set("ai_training"), set("gptbot"), verified, ""},
+		{"rest of the kind in bots, other address", claudeBot, elsewhere, set("ai_training"), set("gptbot"), passed, ""},
+		{"crawler of a kind not in bots", gptBot, openAI, nil, set("gptbot"), blocked, "GPTBot: blocked by verify_bot.block"},
+		{"rest of the kind not in bots", claudeBot, anthropic, nil, set("gptbot"), passed, ""},
+
+		{"operator", gptBot, openAI, set("ai_training"), set("openai"), blocked, "GPTBot: blocked by verify_bot.block"},
+		{"operator, user fetcher", chatGPTUser, elsewhere, nil, set("openai"), blocked, "ChatGPT-User: blocked by verify_bot.block"},
+		{"other operator", claudeBot, anthropic, set("ai_training"), set("openai"), verified, ""},
+		{"kind of an operator", claudeSearchBot, anthropic, set("ai_search"), set("anthropic/ai_search"), blocked, "Claude-SearchBot: blocked by verify_bot.block"},
+		{"other kind of the operator", claudeBot, anthropic, set("ai_training"), set("anthropic/ai_search"), verified, ""},
+		{"kind of another operator", claudeSearchBot, anthropic, set("ai_search"), set("openai/ai_search"), verified, ""},
+		{"kind of another operator, kind not in bots", claudeSearchBot, anthropic, nil, set("openai/ai_search"), passed, ""},
+
+		{"empty block, kind in bots", gptBot, openAI, set("ai_training"), set(), verified, ""},
+		{"empty block, other address", gptBot, elsewhere, set("ai_training"), set(), passed, ""},
+		{"empty block, kind not in bots", gptBot, openAI, set("ai_search"), set(), passed, ""},
+
+		{"browser", chrome, elsewhere, nil, set("ai_training", "ai_search", "ai_user"), passed, ""},
+		{"browser at a published address", chrome, openAI, nil, set("ai_training", "ai_search", "ai_user"), passed, ""},
+		{"no User-Agent", "", elsewhere, nil, set("ai_training", "ai_search", "ai_user"), passed, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			marker := &recordingMarker{}
+			ruleSet := &config.RuleSet{VerifyBotRule: &config.VerifyBotRule{Enabled: true, Bots: tt.bots, Block: tt.block}}
+			reqData := request.UserRequest{RemoteIP: tt.ip, UserAgent: tt.ua, FeatureControl: feature.VerifyBot.ControlMask()}
+			decision := action.NewDecision()
+			VerifyBot(reqData, ruleSet, decision, &state.Runtime{TrafficMarker: marker})
+			wantState, wantVerdict, wantMarked := action.Continue, action.VerdictAllow, 0
+			switch tt.want {
+			case verified:
+				wantState, wantMarked = action.Done, 1
+			case blocked:
+				wantState, wantVerdict = action.Done, action.VerdictBlock
+			}
+			if decision.State != wantState || decision.Verdict != wantVerdict {
+				t.Fatalf("decision = (%v, %v), want %s", decision.State, decision.Verdict, tt.want)
+			}
+			if decision.Note != tt.note {
+				t.Errorf("note = %q, want %q", decision.Note, tt.note)
+			}
+			if len(marker.neutral) != wantMarked {
+				t.Errorf("marked neutral: %v", marker.neutral)
+			}
+		})
+	}
+}
+
+// A crawler in verify_bot.block can read /robots.txt, and nothing else. The request is only left to
+// the checks that follow: it is not let through as a verified crawler, whatever its address and
+// whether or not its kind is in bots. The addresses are those of TestVerifyBotBlocksAICrawlers.
+func TestVerifyBotRobotsTxt(t *testing.T) {
+	const (
+		openAI    = "20.171.206.10"
+		elsewhere = "192.0.2.1"
+		gptBot    = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.4; +https://openai.com/gptbot"
+	)
+	training := map[string]bool{"ai_training": true}
+	search := map[string]bool{"ai_search": true}
+	single := map[string]bool{"gptbot": true}
+	tests := []struct {
+		name, uri, ip string
+		bots, block   map[string]bool
+		blocked       bool
+	}{
+		{"other address", "/robots.txt", elsewhere, search, training, false},
+		{"published address, kind not in bots", "/robots.txt", openAI, search, training, false},
+		{"query", "/robots.txt?x=1", openAI, search, training, false},
+		{"empty query", "/robots.txt?", elsewhere, search, training, false},
+		{"blocked by operator", "/robots.txt", openAI, nil, map[string]bool{"openai": true}, false},
+		{"blocked by operator and kind", "/robots.txt", openAI, nil, map[string]bool{"openai/ai_training": true}, false},
+		{"published address, kind in bots", "/robots.txt", openAI, training, single, false},
+		{"published address, kind in bots, query", "/robots.txt?x=1", openAI, training, single, false},
+
+		{"trailing slash", "/robots.txt/", openAI, search, training, true},
+		{"upper case", "/ROBOTS.TXT", openAI, search, training, true},
+		{"in a directory", "/a/robots.txt", openAI, search, training, true},
+		{"longer name", "/robots.txtx", openAI, search, training, true},
+		{"in the query", "/?/robots.txt", openAI, search, training, true},
+		{"double slash", "//robots.txt", openAI, search, training, true},
+		{"path parameter", "/robots.txt;/admin", openAI, search, training, true},
+		{"dot segments", "/robots.txt/../admin", openAI, search, training, true},
+		{"encoded slash", "/robots.txt%2f..%2fadmin", openAI, search, training, true},
+		{"encoded question mark", "/robots.txt%3f", openAI, search, training, true},
+		{"encoded dot", "/robots%2etxt", openAI, search, training, true},
+		{"fragment", "/robots.txt#/admin", openAI, search, training, true},
+		{"no leading slash", "robots.txt", openAI, search, training, true},
+		{"absolute URL", "https://example.com/robots.txt", openAI, search, training, true},
+		{"no path", "", openAI, search, training, true},
+		{"other path, kind in bots", "/", openAI, training, single, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			marker := &recordingMarker{}
+			ruleSet := &config.RuleSet{VerifyBotRule: &config.VerifyBotRule{Enabled: true, Bots: tt.bots, Block: tt.block}}
+			reqData := request.UserRequest{RemoteIP: tt.ip, Uri: tt.uri, UserAgent: gptBot, FeatureControl: feature.VerifyBot.ControlMask()}
+			decision := action.NewDecision()
+			VerifyBot(reqData, ruleSet, decision, &state.Runtime{TrafficMarker: marker})
+			wantState, wantVerdict, wantNote := action.Continue, action.VerdictAllow, ""
+			if tt.blocked {
+				wantState, wantVerdict, wantNote = action.Done, action.VerdictBlock, "GPTBot: blocked by verify_bot.block"
+			}
+			if decision.State != wantState || decision.Verdict != wantVerdict || decision.Note != wantNote {
+				t.Fatalf("decision = (%v, %v, %q), want (%v, %v, %q)", decision.State, decision.Verdict, decision.Note, wantState, wantVerdict, wantNote)
+			}
+			if len(marker.neutral) != 0 {
+				t.Errorf("marked neutral: %v", marker.neutral)
+			}
+		})
+	}
+}
