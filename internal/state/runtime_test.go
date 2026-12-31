@@ -11,17 +11,18 @@ func TestLimitersResize(t *testing.T) {
 	var l Limiters
 	l.GC() // no counters yet
 
-	l.Resize(config.CounterWindows{HTTPFloodSpeed: 120, HTTPFloodSameURI: 45, HTTPFloodFailure: 300})
-	sizes := func() [4]int64 {
-		return [4]int64{
+	l.Resize(config.CounterWindows{HTTPFloodSpeed: 120, HTTPFloodSameURI: 45, HTTPFloodFailure: 300, ScannerHit: 600})
+	sizes := func() [5]int64 {
+		return [5]int64{
 			l.HTTPFloodSpeedLimitCounter.Load().GetSegSize(),
 			l.HTTPFloodSameURILimitCounter.Load().GetSegSize(),
 			l.HTTPFloodFailureLimitCounter.Load().GetSegSize(),
 			l.ChallengeFailureLimitCounter.Load().GetSegSize(),
+			l.ScannerHitLimitCounter.Load().GetSegSize(),
 		}
 	}
 	// An unconfigured window still gets a one-second counter.
-	if got, want := sizes(), [4]int64{120, 45, 300, 1}; got != want {
+	if got, want := sizes(), [5]int64{120, 45, 300, 1, 600}; got != want {
 		t.Fatalf("sizes = %v, want %v", got, want)
 	}
 
@@ -44,7 +45,7 @@ func TestSiteLimitersAreIsolated(t *testing.T) {
 		t.Fatal("a site without counters of its own does not use the shared ones")
 	}
 
-	windows := config.CounterWindows{HTTPFloodSpeed: 10, HTTPFloodSameURI: 10, HTTPFloodFailure: 10, ChallengeFailure: 10}
+	windows := config.CounterWindows{HTTPFloodSpeed: 10, HTTPFloodSameURI: 10, HTTPFloodFailure: 10, ChallengeFailure: 10, ScannerHit: 10}
 	s.ResizeSites(map[string]config.CounterWindows{"shop": windows, "blog": windows})
 	shop, blog := s.LimitersFor("shop"), s.LimitersFor("blog")
 	if shop == blog || shop == &s.Limiters {
@@ -66,6 +67,12 @@ func TestSiteLimitersAreIsolated(t *testing.T) {
 	}
 	if s.LimitersFor("news").HTTPFloodSpeedLimitCounter.Load() == nil {
 		t.Fatal("a new site has no counters")
+	}
+	// Every counter of a site is there.
+	for i, counter := range shop.all() {
+		if counter.Load() == nil {
+			t.Errorf("counter %d of a site is missing", i)
+		}
 	}
 	s.GC()
 }

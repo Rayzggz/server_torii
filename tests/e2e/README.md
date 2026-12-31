@@ -59,6 +59,7 @@ BASE_PORT=27000 KEEP_ARTIFACTS=1 bash tests/e2e/test.sh
 | `connector` | Connector protocol v1: pass/deny decisions with the page as the response, sites named by ID, feature overrides, error answers without a decision, public endpoints, and the same checks over the Unix socket |
 | `access` | IPv4, IPv6 and IPv4-mapped allow/block/challenge lists, exact and `regex:` URL entries, the order of the lists and nonmatches |
 | `custom_rules` | Feature-bit gating, Referer/User-Agent/method/IP conditions, block/challenge/allow/log actions, skip HTTPFlood, disabled rules, list precedence |
+| `scanner` | Feature-bit gating, block/challenge/observe by group and by single rule, the rule in the reason, escaped URIs and headers, requests that only look like a probe, the hit limit with the block and its expiry, skip Scanner and the `torii.scanner` field in custom rules |
 | `country` | Pinned US/AU/GB database records, default and unknown policies, missing database, rule precedence |
 | `flood` | Speed and same-URI boundaries, client isolation, recovery, repeated-failure block and ten-node propagation/expiry, the decision lines in the events log of the site |
 | `captcha` | ALTCHA challenge and shell solution, clearance, list integration, tampering, malformed proof, session binding/expiry, challenge/clearance expiry, failure block |

@@ -128,6 +128,7 @@ setup_cluster() {
         # The same site, handing its clients to the external provider instead of showing a CAPTCHA.
         sed -i 's/^  mode: altcha$/  mode: external/' "$node/rules/external/Server.yml"
         sed -i 's/failure_block_duration: 300s/failure_block_duration: 3s/g' "$node/rules/expiry/Server.yml"
+        sed -i '/^scanner:/,/^  rules:/{s/hit_limit: \[\]/hit_limit: ["3\/5m"]/; s/block_duration: 0s/block_duration: 3s/}' "$node/rules/expiry/Server.yml"
         for site in non200 uri non200expiry uriexpiry; do
             cfg="$node/rules/$site/Server.yml"
             # Ranges end at the next top-level key so later sections such as CustomRules stay untouched.
@@ -196,7 +197,7 @@ header() { awk -v key="$1:" 'tolower($1)==tolower(key) {$1=""; sub(/^ /, ""); su
 # same way as checks. Position 8 belonged to a check that no longer exists; it is kept, and
 # ignored, so the masks of the scenarios keep their positions.
 FEATURE_NAMES=(ip_allow ip_block url_allow url_block verify_bot http_flood challenge ''
-    country_rule ip_captcha url_captcha custom_rules)
+    country_rule ip_captcha url_captcha custom_rules scanner)
 features_header() {
     local mask=$1 i out=''
     for ((i=0; i<${#FEATURE_NAMES[@]} && i<${#mask}; i++)); do

@@ -114,6 +114,22 @@ func (r *BrowserIntegrityRule) Applies(rule string) bool {
 	return r != nil && r.Rules[rule]
 }
 
+// ScannerRule gives rules of package scanner an action: a request that matches one of them
+// gets the action of that rule.
+type ScannerRule struct {
+	Enabled bool
+	// Actions has the action of every rule of package scanner that has one, by the ID of the
+	// rule: observe, challenge or block. A rule left to continue is not in it.
+	Actions map[string]action.Action
+	// HitLimit is how often the requests of one client may match rules with the action
+	// challenge or block before those actions are carried out: until then a match is only
+	// counted and written to the events. Without a limit the first match is acted on.
+	HitLimit ratelimit.Rates
+	// BlockDuration is how long a client stays blocked once a rule blocks one of its requests.
+	// Zero blocks only the requests that match.
+	BlockDuration time.Duration
+}
+
 // SameURIKey is what the same-URI limit takes two requests to be for the same URI by.
 type SameURIKey string
 

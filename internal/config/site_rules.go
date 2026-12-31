@@ -16,6 +16,7 @@ type RuleSet struct {
 	Challenge                   *ChallengeRule
 	VerifyBotRule               *VerifyBotRule
 	BrowserIntegrity            *BrowserIntegrityRule
+	Scanner                     *ScannerRule
 	HTTPFloodRule               *HTTPFloodRule
 	AdaptiveTrafficAnalyzerRule *AdaptiveTrafficAnalyzerRule
 	CountryRule                 *CountryRule
@@ -30,6 +31,7 @@ func NewRuleSet() *RuleSet {
 		Challenge:                   &ChallengeRule{},
 		VerifyBotRule:               &VerifyBotRule{},
 		BrowserIntegrity:            &BrowserIntegrityRule{Action: action.ActionObserve},
+		Scanner:                     &ScannerRule{},
 		HTTPFloodRule:               &HTTPFloodRule{},
 		AdaptiveTrafficAnalyzerRule: &AdaptiveTrafficAnalyzerRule{},
 		CountryRule:                 &CountryRule{DefaultAction: action.ActionContinue, UnknownAction: action.ActionContinue, Countries: make(map[string]action.Action)},
@@ -43,6 +45,8 @@ func (rs *RuleSet) FeatureEnabled(c feature.Check) bool {
 	switch c {
 	case feature.CustomRules:
 		return rs.CustomRules != nil && rs.CustomRules.Enabled
+	case feature.Scanner:
+		return rs.Scanner != nil && rs.Scanner.Enabled
 	case feature.CountryRule:
 		return rs.CountryRule != nil && rs.CountryRule.Enabled
 	case feature.VerifyBot:

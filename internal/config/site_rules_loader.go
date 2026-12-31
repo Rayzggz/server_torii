@@ -60,6 +60,7 @@ func mapServerRules(wrapper *ruleSetWrapper, rs *RuleSet, dir string) error {
 		mapHTTPFloodRule(wrapper.HTTPFlood, rs.HTTPFloodRule),
 		mapVerifyBotRule(wrapper.VerifyBot, rs.VerifyBotRule),
 		mapBrowserIntegrityRule(wrapper.BrowserIntegrity, rs.BrowserIntegrity),
+		mapScannerRule(wrapper.Scanner, rs.Scanner),
 	}
 	if listsErr == nil {
 		rs.Lists = lists

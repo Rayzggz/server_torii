@@ -39,6 +39,16 @@ browser_integrity:
   enabled: false
   action: block
   rules: [no_user_agent, missing_headers, no_fetch_metadata, fetch_metadata_mismatch, no_client_hints, client_hints_mismatch, header_order, tls, tls_extensions, tls_post_quantum]
+scanner:
+  enabled: false
+  hit_limit: [] # setup_cluster sets a limit and a duration on the "expiry" site
+  block_duration: 0s
+  rules:
+    secrets: block
+    exploits: block
+    tools: challenge
+    webshells: observe
+    tools.survey: block
 traffic_analyzer:
   enabled: false
   analysis_interval: 2s
@@ -103,6 +113,13 @@ custom_rules:
       expression: 'starts_with(http.request.uri.path, "/api/") and http.request.headers["x-api-key"] ne ""'
       action: skip
       skip: [HTTPFlood]
+    - id: skip-scanner-docs
+      expression: 'starts_with(http.request.uri.path, "/e2e/scanner-docs/")'
+      action: skip
+      skip: [Scanner]
+    - id: block-device-probe
+      expression: 'torii.scanner eq "devices.routers"'
+      action: block
     - id: disabled-block-all
       enabled: false
       expression: 'true'

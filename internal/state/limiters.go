@@ -13,6 +13,7 @@ type Limiters struct {
 	HTTPFloodSameURILimitCounter atomic.Pointer[ratelimit.Counter]
 	HTTPFloodFailureLimitCounter atomic.Pointer[ratelimit.Counter]
 	ChallengeFailureLimitCounter atomic.Pointer[ratelimit.Counter]
+	ScannerHitLimitCounter       atomic.Pointer[ratelimit.Counter]
 }
 
 func (l *Limiters) all() []*atomic.Pointer[ratelimit.Counter] {
@@ -21,6 +22,7 @@ func (l *Limiters) all() []*atomic.Pointer[ratelimit.Counter] {
 		&l.HTTPFloodSameURILimitCounter,
 		&l.HTTPFloodFailureLimitCounter,
 		&l.ChallengeFailureLimitCounter,
+		&l.ScannerHitLimitCounter,
 	}
 }
 
@@ -39,6 +41,7 @@ func (l *Limiters) Resize(w config.CounterWindows) {
 	resize(&l.HTTPFloodSameURILimitCounter, w.HTTPFloodSameURI)
 	resize(&l.HTTPFloodFailureLimitCounter, w.HTTPFloodFailure)
 	resize(&l.ChallengeFailureLimitCounter, w.ChallengeFailure)
+	resize(&l.ScannerHitLimitCounter, w.ScannerHit)
 }
 
 // Untracked returns how many events the counters did not count because they were full.

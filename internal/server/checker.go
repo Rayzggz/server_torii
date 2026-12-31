@@ -18,6 +18,7 @@ type CheckFunc func(request.UserRequest, *config.RuleSet, *action.Decision, *sta
 var checkFuncs = [feature.Count]CheckFunc{
 	feature.Lists:            check.Lists,
 	feature.CustomRules:      check.CustomRules,
+	feature.Scanner:          check.Scanner,
 	feature.CountryRule:      check.CountryRule,
 	feature.VerifyBot:        check.VerifyBot,
 	feature.BrowserIntegrity: check.BrowserIntegrity,

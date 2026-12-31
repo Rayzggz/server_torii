@@ -90,6 +90,9 @@ var fields = map[string]fieldNode{
 	// The crawler itself, as its operator writes it, such as "GPTBot", and who runs it, such as "openai".
 	"torii.ai_bot.name":     stringField((*Context).aiBotName),
 	"torii.ai_bot.operator": stringField((*Context).aiBotOperator),
+	// The first rule of package scanner the request matches, such as "secrets.env"; "" for a
+	// request that matches none. It does not depend on the scanner section of the site.
+	"torii.scanner": stringField((*Context).scannerRule),
 }
 
 // integrityFieldPrefix starts the fields that say whether the request breaks a rule of package

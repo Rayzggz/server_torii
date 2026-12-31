@@ -121,6 +121,7 @@ func featureControlRuleSet() *config.RuleSet {
 		Lists:            config.NewListSet(),
 		VerifyBotRule:    &config.VerifyBotRule{},
 		BrowserIntegrity: &config.BrowserIntegrityRule{},
+		Scanner:          &config.ScannerRule{},
 		HTTPFloodRule:    &config.HTTPFloodRule{},
 		Challenge:        &config.ChallengeRule{},
 		CountryRule:      &config.CountryRule{Enabled: true},

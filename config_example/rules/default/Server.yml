@@ -139,6 +139,72 @@ browser_integrity:
     # - tls # the handshake lacks what every browser offers: TLS 1.3, HTTP/2, Chromium's reserved values
     # - tls_extensions # the handshake lacks extensions only Chrome, Edge and the like send
     # - tls_post_quantum # a recent Chrome or Firefox that offers no post-quantum key exchange
+# Finds vulnerability scanners: clients that arrive and try one known weakness after another.
+# The rules are built in and look at one request by itself: its path, query string, User-Agent
+# and headers. A rule is only in the library when no visitor with a browser and no application
+# has a reason to send what it matches; the request body is never seen.
+#
+# `rules` gives an action to a group, or to one rule of a group, which then comes before the
+# action of its group: continue | observe | challenge | block. A group or rule that is not
+# written is left to continue. observe only writes the request to the events log: use it first
+# and read what your real visitors run into. When a request matches several rules, a block
+# comes before a challenge. A custom rule with `skip: [Scanner]` exempts paths, for instance
+# a search whose users look for the very strings the exploits rules know.
+# The check runs after verify_bot: a crawler that section confirms is never judged here.
+# A site that shows the files of repositories or of users, such as a code hosting or a file
+# sharing service, serves the very names the secrets group knows: leave that group out there.
+#
+# hit_limit       how often the requests of one client may match rules with the action challenge
+#                 or block before those actions are carried out. Until then a match is only
+#                 counted and written to the events log, and the request goes on to the checks
+#                 that follow. With "3/5m" the fourth match within five minutes is the first to
+#                 be acted on, and so is every match after it while the client stays above the
+#                 limit. `[]` acts on the first match. observe rules are not counted.
+# block_duration  how long the client stays blocked, with all of its requests, once a rule with
+#                 the action block is carried out. 0s blocks only the requests that match.
+#
+# Groups that match what no website serves on purpose:
+#   secrets    secrets.env        .env, .env.local, .env.bak
+#              secrets.vcs        /.git/, /.svn/, /.hg/, /.bzr/
+#              secrets.keys       .ssh/, .aws/, .kube/, id_rsa, .git-credentials, .npmrc
+#              secrets.dotfiles   .htpasswd, .htaccess, .bash_history
+#              secrets.backups    wp-config.php.bak, config.php~, dump.sql, database.yml
+#   exploits   exploits.traversal ../../etc/passwd    exploits.log4shell  ${jndi:...}
+#              exploits.shellshock, exploits.ognl (Struts, Confluence), exploits.spring,
+#              exploits.phpunit, exploits.php_cgi, exploits.thinkphp, exploits.laravel,
+#              exploits.exchange, exploits.command (;wget http://... appended to a value)
+#   tools      tools.attack       the User-Agent of sqlmap, Nikto, Nuclei, WPScan, gobuster, ...
+#              tools.survey       the User-Agent of Censys, Shodan, zgrab, masscan, ...
+#   webshells  webshells.names    alfa.php, wso.php, c99.php, r57.php, b374k.php, ...
+#   devices    devices.routers    /HNAP1, /boaform, /GponForm, /cgi-bin/luci, /goform
+#              devices.vpn        /remote/fgt_lang, /dana-na/auth, /+CSCOE+, /tmui/login.jsp
+# Groups for a site that does not run the software they name. On a site that does, they
+# match its own pages:
+#   wordpress  wordpress.paths    wp-login.php, wp-admin, wp-content, wp-includes, wp-json
+#              wordpress.xmlrpc   xmlrpc.php
+#   panels     panels.database    phpMyAdmin, Adminer
+#              panels.java        Tomcat manager, Spring actuator, Jolokia, WebLogic console
+#              panels.debug       phpinfo.php, info.php, /server-status, /_profiler, /telescope/requests
+#   stack      stack.php          every .php, .phtml      stack.asp  every .asp, .aspx, .ashx
+#              stack.jsp          every .jsp, .jspx           stack.cgi  /cgi-bin/, every .cgi
+scanner:
+  enabled: false
+  hit_limit:
+    - "3/5m"
+  block_duration: 10m
+  rules:
+    secrets: block
+    exploits: block
+    tools: block
+    webshells: block
+    devices: block
+    # tools.survey: continue # one rule of a group
+    # wordpress: block # only on a site without WordPress
+    # panels: block
+    # stack.php: block # only on a site that serves no PHP
+    # stack.asp: block
+    # stack.jsp: block
+    # stack.cgi: block
 traffic_analyzer:
   enabled: true
   analysis_interval: 10s
@@ -186,6 +252,9 @@ custom_rules: # Cloudflare-style expression rules, evaluated top to bottom after
   #   connector and are empty when it does not report them: a site without TLS, or behind a CDN.
   #   torii.browser_integrity.<rule>: whether the request breaks that rule of browser_integrity above,
   #   whatever that section has switched on, e.g. torii.browser_integrity.no_fetch_metadata, .tls
+  #   torii.scanner: the first rule of the scanner section above the request matches, whatever that section
+  #   gives an action, "" for a request that matches none: torii.scanner eq "secrets.env",
+  #   torii.scanner wildcard "exploits.*", torii.scanner ne ""
   #   torii.ai_bot: what the AI crawler the User-Agent names fetches pages for, as its operator documents it,
   #   "" for any other client: "training" (GPTBot, ClaudeBot, meta-externalagent, Amazonbot, CCBot,
   #   MistralAI-Training, KimiBot, AI2Bot), "search" for the search of an AI (OAI-SearchBot, Claude-SearchBot,
@@ -205,7 +274,7 @@ custom_rules: # Cloudflare-style expression rules, evaluated top to bottom after
   # Actions: allow (pass now, skip every later check), skip (skip the checks in `skip`, keep evaluating rules),
   #   continue (stop evaluating rules), log (log and keep evaluating), block,
   #   challenge (stop evaluating rules; the client is challenged unless a later check blocks or rate-limits it)
-  # Skip targets: CustomRules (the remaining rules), CountryRule, VerifyBot, BrowserIntegrity, ActionRule,
+  # Skip targets: CustomRules (the remaining rules), CountryRule, VerifyBot, BrowserIntegrity, ActionRule, Scanner,
   #   HTTPFlood, Challenge (only the challenge of every client: one a rule asked for is never skipped)
   rules:
     - id: block-wp-scan

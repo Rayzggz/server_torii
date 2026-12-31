@@ -7,6 +7,7 @@ import (
 	"server_torii/internal/aibot"
 	"server_torii/internal/integrity"
 	"server_torii/internal/request"
+	"server_torii/internal/scanner"
 	"strconv"
 	"strings"
 )
@@ -35,6 +36,7 @@ type Context struct {
 	hasEvidence  bool
 
 	integrity *integrity.Request
+	scanner   *scanner.Request
 
 	helloDone bool
 	hello     integrity.ClientHello
@@ -128,6 +130,14 @@ func (c *Context) breaksIntegrity(rule string) bool {
 	}
 	_, broken := c.integrity.Breaks(rule)
 	return broken
+}
+
+// scannerRule returns the ID of the first rule of package scanner the request matches, or "".
+func (c *Context) scannerRule() string {
+	if c.scanner == nil {
+		c.scanner = scanner.New(c.req.Uri, c.req.UserAgent, c.req.Headers)
+	}
+	return c.scanner.First()
 }
 
 func (c *Context) browserEvidence() bool {

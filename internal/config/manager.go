@@ -45,6 +45,7 @@ type CounterWindows struct {
 	HTTPFloodSameURI int64
 	HTTPFloodFailure int64
 	ChallengeFailure int64
+	ScannerHit       int64
 }
 
 // CounterWindows returns the longest rate-limit windows the site configures.
@@ -54,6 +55,7 @@ func (rs *RuleSet) CounterWindows() CounterWindows {
 		HTTPFloodSameURI: rs.HTTPFloodRule.SameURILimit.MaxWindow(),
 		HTTPFloodFailure: rs.HTTPFloodRule.FailureLimit.MaxWindow(),
 		ChallengeFailure: rs.Challenge.FailureLimit.MaxWindow(),
+		ScannerHit:       rs.Scanner.HitLimit.MaxWindow(),
 	}
 }
 

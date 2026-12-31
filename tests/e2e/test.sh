@@ -9,9 +9,9 @@ suite=${1:-all}
 # Behind nginx the "nginx" group takes the place of "connector", which speaks the protocol of
 # the module itself, and "gossip", whose messages peers exchange without nginx.
 case "$VIA" in
-    direct) all=(routing connector access country custom_rules flood captcha external syslog gossip crawler reload) ;;
+    direct) all=(routing connector access country custom_rules scanner flood captcha external syslog gossip crawler reload) ;;
     nginx)
-        all=(routing nginx access country custom_rules flood captcha external syslog crawler reload)
+        all=(routing nginx access country custom_rules scanner flood captcha external syslog crawler reload)
         # shellcheck source=tests/e2e/nginx_lib.sh
         source "$E2E/nginx_lib.sh" ;;
     *) printf 'VIA must be direct or nginx\n' >&2; exit 2 ;;

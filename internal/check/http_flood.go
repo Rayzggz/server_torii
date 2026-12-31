@@ -64,12 +64,15 @@ func HTTPFlood(reqData request.UserRequest, ruleSet *config.RuleSet, decision *a
 }
 
 // blockClient blocks the client of the request on its site, shares the block with the peers and
-// writes it to the events of the site.
+// writes it to the events of the site. A zero rate means that no limit was exceeded: none is written.
 func blockClient(reqData request.UserRequest, rt *state.Runtime, cause string, rate ratelimit.Rate, duration time.Duration) {
 	if !rt.BlockIP(reqData.Site, reqData.ClientKey(), duration) {
 		rt.Error(reqData, "no rule engine is running; the client is not blocked", slog.String("cause", cause))
 		return
 	}
-	rt.Event(reqData, slog.LevelInfo, "client blocked", slog.String("client", reqData.ClientKey()),
-		slog.String("cause", cause), slog.String("limit", rate.String()), slog.String("duration", duration.String()))
+	attrs := []slog.Attr{slog.String("client", reqData.ClientKey()), slog.String("cause", cause)}
+	if rate != (ratelimit.Rate{}) {
+		attrs = append(attrs, slog.String("limit", rate.String()))
+	}
+	rt.Event(reqData, slog.LevelInfo, "client blocked", append(attrs, slog.String("duration", duration.String()))...)
 }

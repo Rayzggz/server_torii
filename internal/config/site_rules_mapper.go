@@ -8,6 +8,7 @@ import (
 	"server_torii/internal/integrity"
 	"server_torii/internal/ratelimit"
 	"server_torii/internal/rules"
+	"server_torii/internal/scanner"
 	"slices"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ type ruleSetWrapper struct {
 	HTTPFlood        *httpFloodRuleWrapper        `yaml:"http_flood"`
 	VerifyBot        *verifyBotRuleWrapper        `yaml:"verify_bot"`
 	BrowserIntegrity *browserIntegrityRuleWrapper `yaml:"browser_integrity"`
+	Scanner          *scannerRuleWrapper          `yaml:"scanner"`
 	TrafficAnalyzer  *AdaptiveTrafficAnalyzerRule `yaml:"traffic_analyzer"`
 	CustomRules      *customRulesWrapper          `yaml:"custom_rules"`
 }
@@ -43,6 +45,7 @@ func (w *ruleSetWrapper) missingSections() []string {
 		{"http_flood", w.HTTPFlood != nil},
 		{"verify_bot", w.VerifyBot != nil},
 		{"browser_integrity", w.BrowserIntegrity != nil},
+		{"scanner", w.Scanner != nil},
 		{"traffic_analyzer", w.TrafficAnalyzer != nil},
 		{"custom_rules", w.CustomRules != nil},
 	} {
@@ -140,6 +143,55 @@ func mapBrowserIntegrityRule(wrapper *browserIntegrityRuleWrapper, dest *Browser
 			return fmt.Errorf("browser_integrity.rules: %s is listed twice", rule)
 		}
 		dest.Rules[rule] = true
+	}
+	return nil
+}
+
+type scannerRuleWrapper struct {
+	Enabled       bool              `yaml:"enabled"`
+	HitLimit      []string          `yaml:"hit_limit"`
+	BlockDuration time.Duration     `yaml:"block_duration" validate:"min=0s"`
+	Rules         map[string]string `yaml:"rules"`
+}
+
+// mapScannerRule gives every rule of package scanner the action the section has for it, or
+// else the one it has for the group of the rule. A rule neither names is left to continue.
+func mapScannerRule(wrapper *scannerRuleWrapper, dest *ScannerRule) error {
+	if err := validateStruct(wrapper, "scanner"); err != nil {
+		return err
+	}
+	dest.Enabled = wrapper.Enabled
+	dest.BlockDuration = wrapper.BlockDuration
+	var err error
+	if dest.HitLimit, err = ratelimit.ParseRates(wrapper.HitLimit); err != nil {
+		return fmt.Errorf("scanner.hit_limit: %w", err)
+	}
+	configured := make(map[string]action.Action, len(wrapper.Rules))
+	for name, value := range wrapper.Rules {
+		key := strings.ToLower(strings.TrimSpace(name))
+		if !scanner.IsGroup(key) && !scanner.IsRule(key) {
+			return fmt.Errorf("scanner.rules: unknown rule %q: expected a group (%s) or a rule of one, such as %s",
+				name, strings.Join(scanner.Groups, ", "), scanner.Rules[0].ID)
+		}
+		if _, exists := configured[key]; exists {
+			return fmt.Errorf("scanner.rules: %s is listed twice", key)
+		}
+		act, err := action.Parse(value, action.ActionContinue, action.ActionObserve, action.ActionChallenge, action.ActionBlock)
+		if err != nil {
+			return fmt.Errorf("scanner.rules.%s: %w", key, err)
+		}
+		configured[key] = act
+	}
+	dest.Actions = make(map[string]action.Action)
+	for i := range scanner.Rules {
+		rule := &scanner.Rules[i]
+		act, exists := configured[rule.ID]
+		if !exists {
+			act = configured[rule.Group]
+		}
+		if act != action.ActionNone && act != action.ActionContinue {
+			dest.Actions[rule.ID] = act
+		}
 	}
 	return nil
 }

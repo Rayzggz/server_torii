@@ -15,6 +15,7 @@ English | [简体中文](README-zh_cn.md)
 * CAPTCHA Challenge
 * Crawlers Verification (search engines by DNS, AI crawlers by the addresses their operators publish, or blocked by purpose or by name)
 * Browser Integrity Check (requests that cannot have come from the browser their User-Agent names)
+* Scanner Detection (a built-in library of the requests vulnerability scanners send, each group with its own action)
 * Custom Error Page 
 * External Mitigation (using services such as Cloudflare for mitigation)
 * IP Address Block List  

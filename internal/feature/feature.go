@@ -17,6 +17,7 @@ const (
 	VerifyBot
 	BrowserIntegrity
 	ActionRule
+	Scanner
 	HTTPFlood
 	Challenge
 
@@ -42,6 +43,7 @@ var definitions = [Count]definition{
 	BrowserIntegrity: {"BrowserIntegrity", true, true},
 	// ActionRule has no switch: it is driven by the rules other components install at runtime.
 	ActionRule: {"ActionRule", false, true},
+	Scanner:    {"Scanner", true, true},
 	HTTPFlood:  {"HTTPFlood", true, true},
 	Challenge:  {"Challenge", true, true},
 }
