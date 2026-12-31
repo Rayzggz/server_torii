@@ -1,5 +1,5 @@
 # https://index.commoncrawl.org/ccbot.json, created 2026-08-11T13:40:00Z
-# Written by `go generate ./internal/aibot`: do not edit.
+# Written by scripts/update-aibot-ranges.sh: do not edit.
 3.41.188.32/29
 18.97.9.168/29
 18.97.14.80/29

@@ -5,10 +5,8 @@
 // Most of these crawlers fetch from Azure, Google Cloud or AWS, whose reverse DNS names the cloud
 // or nothing at all, never the operator. So they are verified by their published addresses rather
 // than by DNS as package check verifies search engines. The lists are in ranges/; refresh them
-// with `go generate ./internal/aibot` and commit what changed.
+// with scripts/update-aibot-ranges.sh and commit what changed.
 package aibot
-
-//go:generate go run ./update
 
 import (
 	"bufio"

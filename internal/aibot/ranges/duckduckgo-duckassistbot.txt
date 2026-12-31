@@ -1,5 +1,5 @@
 # https://duckduckgo.com/duckassistbot.json, created 2026-09-01T12:44:58.000000
-# Written by `go generate ./internal/aibot`: do not edit.
+# Written by scripts/update-aibot-ranges.sh: do not edit.
 4.144.148.23/32
 4.144.182.50/32
 4.144.227.142/32

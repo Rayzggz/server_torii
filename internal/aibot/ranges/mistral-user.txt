@@ -1,5 +1,5 @@
 # https://mistral.ai/mistralai-user-ips.json, created 2025-02-19T12:00:00.000000
-# Written by `go generate ./internal/aibot`: do not edit.
+# Written by scripts/update-aibot-ranges.sh: do not edit.
 20.240.160.1/32
 20.240.160.161/32
 20.240.194.83/32

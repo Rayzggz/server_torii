@@ -1,5 +1,5 @@
 # https://developer.amazon.com/amazonbot/ip-addresses/, created 2026-09-08T05:24:10.610952+00:00
-# Written by `go generate ./internal/aibot`: do not edit.
+# Written by scripts/update-aibot-ranges.sh: do not edit.
 3.81.245.78/32
 3.81.253.213/32
 3.85.116.107/32

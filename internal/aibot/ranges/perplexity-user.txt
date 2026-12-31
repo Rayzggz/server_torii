@@ -1,5 +1,5 @@
 # https://www.perplexity.ai/perplexity-user.json, created 2026-10-28T16:48:51.000000
-# Written by `go generate ./internal/aibot`: do not edit.
+# Written by scripts/update-aibot-ranges.sh: do not edit.
 18.97.43.80/32
 18.97.43.81/32
 18.97.43.82/32

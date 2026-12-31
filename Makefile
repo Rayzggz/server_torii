@@ -10,7 +10,7 @@ tidy:
 # Download the address lists the operators of AI crawlers publish into internal/aibot/ranges.
 # Commit the lists that changed: Torii ships them.
 aibot-ranges:
-	go generate ./internal/aibot
+	bash scripts/update-aibot-ranges.sh
 
 # Short commit hash (plus "-dirty" for uncommitted changes), shown by the
 # health check. Empty outside a git checkout; the binary then falls back to

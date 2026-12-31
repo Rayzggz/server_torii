@@ -1,5 +1,5 @@
-# https://developers.google.com/static/crawling/ipranges/user-triggered-fetchers-google.json, created 2026-12-04T15:56:14.000000
-# Written by `go generate ./internal/aibot`: do not edit.
+# https://developers.google.com/static/crawling/ipranges/user-triggered-fetchers-google.json, created 2026-12-30T15:56:00.000000
+# Written by scripts/update-aibot-ranges.sh: do not edit.
 64.233.172.0/27
 64.233.172.32/27
 64.233.172.64/27

@@ -1,5 +1,5 @@
-# https://claude.com/crawling/bots.json, created 2026-10-20T00:00:00Z
-# Written by `go generate ./internal/aibot`: do not edit.
+# https://claude.com/crawling/bots.json, created 2026-12-19T23:26:35Z
+# Written by scripts/update-aibot-ranges.sh: do not edit.
 34.152.124.140/32
 34.153.21.190/32
 34.162.27.34/32
@@ -13,4 +13,5 @@
 34.186.252.4/32
 136.79.143.251/32
 136.83.20.215/32
+153.61.208.192/27
 216.73.216.0/22
