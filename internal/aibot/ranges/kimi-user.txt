@@ -1,0 +1,6 @@
+# https://www.kimi.ai/policies/kimi-user.json, created 2026-05-18T10:04:07Z
+# Written by `go generate ./internal/aibot`: do not edit.
+47.79.225.241/32
+47.79.230.254/32
+47.79.253.42/32
+47.79.253.91/32

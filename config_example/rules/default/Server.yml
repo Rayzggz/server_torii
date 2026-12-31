@@ -89,11 +89,18 @@ http_flood:
   failure_limit: # a client that runs into the two limits above more often than this is blocked
     - "300/5m"
   failure_block_duration: 20m
-# A client that claims to be one of these crawlers is let through when DNS confirms the claim
-# and blocked when it does not. Crawlers: google, bing, baidu, yandex, sogou, apple.
+# A client that claims to be one of these crawlers is let through when the claim is confirmed,
+# past every later check, rate limits included.
+# Search engines, confirmed by DNS; a claim DNS does not confirm is blocked:
+#   google, bing, baidu, yandex, sogou, apple
+# AI crawlers by what they fetch pages for, as torii.ai_bot under custom_rules lists them,
+# confirmed by the addresses their operators publish: ai_search, ai_user, ai_training
+#   The addresses ship with Torii, so a claim they do not confirm is left to the checks that follow:
+#   a crawler that moved is not at a listed address until Torii is updated, and Meta, AI2 and
+#   MistralAI-Training publish none.
 verify_bot:
   enabled: true
-  bots: [google, bing, baidu, yandex, sogou, apple]
+  bots: [google, bing, baidu, yandex, sogou, apple, ai_search, ai_user]
 # Judges every request by itself: a client whose User-Agent names a current Chrome, Edge,
 # Firefox or Safari, and whose request cannot have come from that browser, gets the action.
 # It finds clients that only copied a User-Agent, not ones that imitate a browser completely.
@@ -164,6 +171,14 @@ custom_rules: # Cloudflare-style expression rules, evaluated top to bottom after
   #   connector and are empty when it does not report them: a site without TLS, or behind a CDN.
   #   torii.browser_integrity.<rule>: whether the request breaks that rule of browser_integrity above,
   #   whatever that section has switched on, e.g. torii.browser_integrity.no_fetch_metadata, .tls
+  #   torii.ai_bot: what the AI crawler the User-Agent names fetches pages for, as its operator documents it,
+  #   "" for any other client: "training" (GPTBot, ClaudeBot, meta-externalagent, Amazonbot, CCBot,
+  #   MistralAI-Training, KimiBot, AI2Bot), "search" for the search of an AI (OAI-SearchBot, Claude-SearchBot,
+  #   PerplexityBot, meta-webindexer, Amzn-SearchBot, MistralAI-Index, Kimi-SearchBot, DuckAssistBot) or "user"
+  #   for a page a user of an AI asked about, or an agent browsing for the user (ChatGPT-User, Claude-User,
+  #   Claude-Agent, Perplexity-User, Google-Agent, Google-GeminiNotebook, meta-externalfetcher, Amzn-User,
+  #   MistralAI-User, Kimi-User). It reads the User-Agent only, which any client can send: verify_bot above
+  #   lets through the crawlers it confirms by the addresses their operators publish.
   #   http.request.method is the method of the client request, also when it has a body the check never sees
   # Operators: eq ==, ne !=, contains, wildcard, strict wildcard, matches ~, in {...}, lt le gt ge (numbers only: len() and http.connection.requests)
   #   in $name tests a field against a list above: an IP field against an ip list, a string field against a url list
@@ -186,6 +201,12 @@ custom_rules: # Cloudflare-style expression rules, evaluated top to bottom after
       expression: 'starts_with(http.request.uri.path, "/api/") and http.request.headers["x-api-key"] ne ""'
       action: skip
       skip: [HTTPFlood, CountryRule]
+    # Custom rules run before verify_bot: to let confirmed training crawlers through instead,
+    # drop this rule and add ai_training to verify_bot.bots.
+    - id: ai-training
+      description: "AI training crawlers. The User-Agent is enough: a client that only claims to be one is blocked too"
+      expression: 'torii.ai_bot eq "training"'
+      action: block
     - id: monitor
       enabled: false
       expression: 'ip.src in {203.0.113.0/24} and http.user_agent contains "UptimeMonitor"'

@@ -13,7 +13,7 @@ English | [简体中文](README-zh_cn.md)
 * Distribute Compatible
 * HTTP FLOOD Mitigation
 * CAPTCHA Challenge
-* Crawlers Verification
+* Crawlers Verification (search engines by DNS, AI crawlers by the addresses their operators publish)
 * Browser Integrity Check (requests that cannot have come from the browser their User-Agent names)
 * Custom Error Page 
 * External Mitigation (using services such as Cloudflare for mitigation)
