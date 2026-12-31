@@ -7,6 +7,7 @@ import (
 	"server_torii/internal/feature"
 	"server_torii/internal/request"
 	"server_torii/internal/state"
+	"slices"
 	"testing"
 	"time"
 )
@@ -38,6 +39,7 @@ func TestVerifyBotSkipsWithoutDNS(t *testing.T) {
 		{"empty user agent", feature.VerifyBot.ControlMask(), "", allBotsRuleSet()},
 		{"googlebot verification off", feature.VerifyBot.ControlMask(), "Mozilla/5.0 (compatible; Googlebot/2.1)", &config.RuleSet{VerifyBotRule: &config.VerifyBotRule{Bots: map[string]bool{"bing": true}}}},
 		{"bingbot verification off", feature.VerifyBot.ControlMask(), "Mozilla/5.0 (compatible; bingbot/2.0)", &config.RuleSet{VerifyBotRule: &config.VerifyBotRule{Bots: map[string]bool{"google": true}}}},
+		{"yeti without the Yeti/ token", feature.VerifyBot.ControlMask(), "Mozilla/5.0 (compatible; YetiCrawler/2.0)", allBotsRuleSet()},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -64,6 +66,8 @@ func TestVerifyBotBlocksSpoofedCrawlers(t *testing.T) {
 		"Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)",
 		"Sogou web spider/4.0",
 		"Mozilla/5.0 (Macintosh) Applebot/0.1",
+		"Mozilla/5.0 (compatible;PetalBot;+https://webmaster.petalsearch.com/site/petalbot)",
+		"Mozilla/5.0 (compatible; Yeti/1.1; +https://naver.me/spd)",
 	} {
 		t.Run(ua, func(t *testing.T) {
 			marker := &recordingMarker{}
@@ -75,6 +79,77 @@ func TestVerifyBotBlocksSpoofedCrawlers(t *testing.T) {
 			}
 			if len(marker.neutral) != 0 {
 				t.Fatalf("spoofed crawler marked neutral: %v", marker.neutral)
+			}
+		})
+	}
+}
+
+// petalNaverResolver answers as the DNS of Petal Search and Naver does: the PTR record of a
+// crawler address is under the operator's domain and resolves back to the address.
+func petalNaverResolver() *fakeResolver {
+	return &fakeResolver{
+		ptr: map[string][]string{
+			"114.119.128.10":  {"petalbot-114-119-128-10.petalsearch.com."},
+			"125.209.235.169": {"crawl.125-209-235-169.web.naver.com."},
+			// A rentable Huawei Cloud server in PetalBot's address range.
+			"114.119.130.1": {"ecs-114-119-130-1.compute.hwclouds-dns.com."},
+			// Clients that control their reverse DNS and the forward DNS of the names they chose.
+			"203.0.113.1": {"petalbot-203-0-113-1.petalsearch.com.attacker.example."},
+			"203.0.113.2": {"crawl.203-0-113-2.web.naver.com.attacker.example."},
+			// Clients whose reverse DNS copies a crawler's name, which resolves to the crawler.
+			"203.0.113.3": {"petalbot-114-119-128-10.petalsearch.com."},
+			"203.0.113.4": {"crawl.125-209-235-169.web.naver.com."},
+		},
+		forward: map[string][]string{
+			"petalbot-114-119-128-10.petalsearch.com.":               {"114.119.128.10"},
+			"crawl.125-209-235-169.web.naver.com.":                   {"125.209.235.169"},
+			"ecs-114-119-130-1.compute.hwclouds-dns.com.":            {"114.119.130.1"},
+			"petalbot-203-0-113-1.petalsearch.com.attacker.example.": {"203.0.113.1"},
+			"crawl.203-0-113-2.web.naver.com.attacker.example.":      {"203.0.113.2"},
+		},
+	}
+}
+
+func TestVerifyBotPetalBotAndYeti(t *testing.T) {
+	const (
+		petalBot = "Mozilla/5.0 (compatible;PetalBot;+https://webmaster.petalsearch.com/site/petalbot)"
+		yeti     = "Mozilla/5.0 (compatible; Yeti/1.1; +https://naver.me/spd)"
+	)
+	tests := []struct {
+		name, ip, ua string
+		pass         bool
+	}{
+		// Every user agent the two operators document, from their crawlers.
+		{"PetalBot", "114.119.128.10", petalBot, true},
+		{"mobile PetalBot", "114.119.128.10", "Mozilla/5.0 (Linux; Android 7.0;) AppleWebKit/537.36 (KHTML, like Gecko) Mobile Safari/537.36 (compatible; PetalBot;+https://webmaster.petalsearch.com/site/petalbot)", true},
+		{"Yeti", "125.209.235.169", yeti, true},
+		{"Yeti with a Chrome user agent", "125.209.235.169", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko; compatible; Yeti/1.1; +https://naver.me/spd) Chrome/131.0.0.0 Safari/537.36", true},
+		// Forward DNS agrees, but the host is not under the crawler's domain.
+		{"PetalBot from a Huawei Cloud server", "114.119.130.1", petalBot, false},
+		{"Yeti from a PetalBot address", "114.119.128.10", yeti, false},
+		// The crawler's domain followed by one the client controls.
+		{"PetalBot with a spoofed domain suffix", "203.0.113.1", petalBot, false},
+		{"Yeti with a spoofed domain suffix", "203.0.113.2", yeti, false},
+		// A crawler's own name, which does not resolve to the client.
+		{"PetalBot with a copied name", "203.0.113.3", petalBot, false},
+		{"Yeti with a copied name", "203.0.113.4", yeti, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			marker := &recordingMarker{}
+			reqData := request.UserRequest{RemoteIP: tt.ip, UserAgent: tt.ua, FeatureControl: feature.VerifyBot.ControlMask()}
+			decision := action.NewDecision()
+			VerifyBot(reqData, allBotsRuleSet(), decision, &state.Runtime{TrafficMarker: marker, Crawlers: newBotVerifier(petalNaverResolver())})
+
+			want, wantNeutral := action.VerdictBlock, []string(nil)
+			if tt.pass {
+				want, wantNeutral = action.VerdictAllow, []string{tt.ip}
+			}
+			if decision.State != action.Done || decision.Verdict != want {
+				t.Fatalf("decision = (%v, %v), want (Done, %v)", decision.State, decision.Verdict, want)
+			}
+			if !slices.Equal(marker.neutral, wantNeutral) {
+				t.Fatalf("marked neutral: %v, want %v", marker.neutral, wantNeutral)
 			}
 		})
 	}

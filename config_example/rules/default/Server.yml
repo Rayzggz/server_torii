@@ -92,7 +92,7 @@ http_flood:
 # A client that claims to be one of these crawlers is let through when the claim is confirmed,
 # past every later check, rate limits included.
 # Search engines, confirmed by DNS; a claim DNS does not confirm is blocked:
-#   google, bing, baidu, yandex, sogou, apple
+#   google, bing, baidu, yandex, sogou, apple, petal (Huawei Petal Search), naver
 # AI crawlers by what they fetch pages for, as torii.ai_bot under custom_rules lists them,
 # confirmed by the addresses their operators publish: ai_search, ai_user, ai_training
 #   The addresses ship with Torii, so a claim they do not confirm is left to the checks that follow:
@@ -114,7 +114,7 @@ http_flood:
 # custom_rules. Like the rest of this section, block does nothing while enabled is false.
 verify_bot:
   enabled: true
-  bots: [google, bing, baidu, yandex, sogou, apple, ai_search, ai_user]
+  bots: [google, bing, baidu, yandex, sogou, apple, petal, naver, ai_search, ai_user]
   block: [ai_training]
 # Judges every request by itself: a client whose User-Agent names a current Chrome, Edge,
 # Firefox or Safari, and whose request cannot have come from that browser, gets the action.

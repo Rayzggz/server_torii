@@ -54,7 +54,7 @@ func (r *ChallengeRule) ShowsCaptcha() bool {
 
 // Bots are the crawlers whose claims can be verified, by the name the configuration uses: search
 // engines, then AI crawlers by what they fetch pages for.
-var Bots = []string{"google", "bing", "baidu", "yandex", "sogou", "apple", "ai_search", "ai_user", "ai_training"}
+var Bots = []string{"google", "bing", "baidu", "yandex", "sogou", "apple", "petal", "naver", "ai_search", "ai_user", "ai_training"}
 
 // VerifyBotRule lists the crawlers a site verifies. A client that claims to be a search engine
 // is let through when DNS confirms the claim, and blocked when it does not. A client that claims
