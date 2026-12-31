@@ -2,7 +2,9 @@ package config
 
 import (
 	"server_torii/internal/action"
+	"server_torii/internal/aibot"
 	"server_torii/internal/ratelimit"
+	"strings"
 	"time"
 )
 
@@ -58,14 +60,34 @@ var Bots = []string{"google", "bing", "baidu", "yandex", "sogou", "apple", "ai_s
 // is let through when DNS confirms the claim, and blocked when it does not. A client that claims
 // to be an AI crawler is let through when it is at an address the operator publishes for that
 // crawler, and otherwise left to the checks that follow.
+//
+// Block lists the AI crawlers the site refuses: a client whose User-Agent names one is blocked,
+// whatever its address.
 type VerifyBotRule struct {
 	Enabled bool
 	Bots    map[string]bool
+	// Block has the AI crawlers that are refused, in lower case: ai_training, ai_search and
+	// ai_user for every crawler of that kind, an operator such as openai for every crawler it
+	// runs, the two as in openai/ai_search for its crawlers of that kind, and the product token
+	// of one crawler.
+	Block map[string]bool
 }
+
+// AIBotKinds are the names the configuration has for the AI crawlers of one kind.
+var AIBotKinds = []string{"ai_training", "ai_search", "ai_user"}
 
 // Verifies reports whether the site verifies the crawler.
 func (r *VerifyBotRule) Verifies(bot string) bool {
 	return r != nil && r.Bots[bot]
+}
+
+// Blocks reports whether the site refuses the AI crawler.
+func (r *VerifyBotRule) Blocks(bot *aibot.Bot) bool {
+	if r == nil || len(r.Block) == 0 {
+		return false
+	}
+	kind := "ai_" + string(bot.Category)
+	return r.Block[kind] || r.Block[bot.Operator] || r.Block[bot.Operator+"/"+kind] || r.Block[strings.ToLower(bot.Token)]
 }
 
 // AllBots returns a set with every crawler, for rules built in code.

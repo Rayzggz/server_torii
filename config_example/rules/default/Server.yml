@@ -98,9 +98,24 @@ http_flood:
 #   The addresses ship with Torii, so a claim they do not confirm is left to the checks that follow:
 #   a crawler that moved is not at a listed address until Torii is updated, and Meta, AI2 and
 #   MistralAI-Training publish none.
+# block: AI crawlers that are blocked instead. The User-Agent is enough: a client that only claims
+# to be one is blocked too. Each entry is one of:
+#   ai_training, ai_search, ai_user   every crawler of that kind
+#   openai                            every crawler of that operator: openai, anthropic, meta, amazon,
+#                                     commoncrawl, mistral, kimi, ai2, perplexity, duckduckgo
+#   openai/ai_search                  the crawlers of that kind the operator has; google, which is the
+#                                     search engine when it stands alone, is written google/ai_user
+#   GPTBot                            one crawler; torii.ai_bot under custom_rules lists the names
+# A kind cannot be in both lists. A kind in bots can have some of its crawlers blocked, e.g.
+# bots: [ai_search] with block: [perplexity/ai_search].
+# A blocked crawler can still read /robots.txt, which the checks that follow see like any other
+# request: without it a crawler does not learn that it is unwanted. Only the crawlers torii.ai_bot knows can be
+# listed: for another one, or anything finer such as a path or a challenge, write a rule under
+# custom_rules. Like the rest of this section, block does nothing while enabled is false.
 verify_bot:
   enabled: true
   bots: [google, bing, baidu, yandex, sogou, apple, ai_search, ai_user]
+  block: [ai_training]
 # Judges every request by itself: a client whose User-Agent names a current Chrome, Edge,
 # Firefox or Safari, and whose request cannot have come from that browser, gets the action.
 # It finds clients that only copied a User-Agent, not ones that imitate a browser completely.
@@ -179,6 +194,9 @@ custom_rules: # Cloudflare-style expression rules, evaluated top to bottom after
   #   Claude-Agent, Perplexity-User, Google-Agent, Google-GeminiNotebook, meta-externalfetcher, Amzn-User,
   #   MistralAI-User, Kimi-User). It reads the User-Agent only, which any client can send: verify_bot above
   #   lets through the crawlers it confirms by the addresses their operators publish.
+  #   torii.ai_bot.name is that crawler as written here, e.g. "GPTBot", and torii.ai_bot.operator who runs it:
+  #   "openai", "anthropic", "meta", "amazon", "commoncrawl", "mistral", "kimi", "ai2", "perplexity",
+  #   "duckduckgo" or "google". Both are "" for any other client, and compared as written: "GPTBot", not "gptbot".
   #   http.request.method is the method of the client request, also when it has a body the check never sees
   # Operators: eq ==, ne !=, contains, wildcard, strict wildcard, matches ~, in {...}, lt le gt ge (numbers only: len() and http.connection.requests)
   #   in $name tests a field against a list above: an IP field against an ip list, a string field against a url list
@@ -201,12 +219,18 @@ custom_rules: # Cloudflare-style expression rules, evaluated top to bottom after
       expression: 'starts_with(http.request.uri.path, "/api/") and http.request.headers["x-api-key"] ne ""'
       action: skip
       skip: [HTTPFlood, CountryRule]
-    # Custom rules run before verify_bot: to let confirmed training crawlers through instead,
-    # drop this rule and add ai_training to verify_bot.bots.
-    - id: ai-training
-      description: "AI training crawlers. The User-Agent is enough: a client that only claims to be one is blocked too"
-      expression: 'torii.ai_bot eq "training"'
+    # verify_bot.block refuses AI crawlers everywhere. A rule can do it for part of the site:
+    # custom rules run before verify_bot.
+    - id: ai-training-downloads
+      enabled: false
+      description: "AI training crawlers on the downloads. The User-Agent is enough: a client that only claims to be one is blocked too"
+      expression: 'torii.ai_bot eq "training" and starts_with(http.request.uri.path, "/download/")'
       action: block
+    - id: openai-user-challenge
+      enabled: false
+      description: "A challenge for what fetches pages for the users of OpenAI, outside the documentation"
+      expression: 'torii.ai_bot.operator eq "openai" and torii.ai_bot eq "user" and not starts_with(http.request.uri.path, "/docs/")'
+      action: challenge
     - id: monitor
       enabled: false
       expression: 'ip.src in {203.0.113.0/24} and http.user_agent contains "UptimeMonitor"'

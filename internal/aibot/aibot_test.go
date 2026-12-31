@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"net/netip"
 	"server_torii/internal/iptrie"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -165,4 +166,91 @@ func addresses(t *testing.T, list string) []netip.Addr {
 		t.Fatalf("ranges/%s.txt has no networks", list)
 	}
 	return addrs
+}
+
+func TestNamed(t *testing.T) {
+	for i := range bots {
+		b := &bots[i]
+		t.Run(b.Token, func(t *testing.T) {
+			for _, token := range []string{b.Token, strings.ToLower(b.Token), strings.ToUpper(b.Token)} {
+				if got := Named(token); got != b {
+					t.Errorf("Named(%q) = %v, want %s", token, got, b.Token)
+				}
+			}
+		})
+	}
+	for _, token := range []string{"", "NotABot", "GPTBot/1.4", " GPTBot", "GPT", "ai_training", "Googlebot"} {
+		if got := Named(token); got != nil {
+			t.Errorf("Named(%q) = %s, want nil", token, got.Token)
+		}
+	}
+}
+
+// Tokens has the token of every crawler once, in the order of bots.
+func TestTokens(t *testing.T) {
+	tokens := Tokens()
+	if len(tokens) != len(bots) {
+		t.Fatalf("%d tokens for %d crawlers", len(tokens), len(bots))
+	}
+	seen := map[string]bool{}
+	for i, token := range tokens {
+		if token != bots[i].Token {
+			t.Errorf("Tokens()[%d] = %q, want %q", i, token, bots[i].Token)
+		}
+		if lower := strings.ToLower(token); seen[lower] {
+			t.Errorf("%s is the token of two crawlers", token)
+		} else {
+			seen[lower] = true
+		}
+	}
+}
+
+// Operators has whoever runs a crawler once, in the order of bots.
+func TestOperators(t *testing.T) {
+	want := []string{"openai", "anthropic", "meta", "amazon", "commoncrawl", "mistral", "kimi", "ai2", "perplexity", "duckduckgo", "google"}
+	operators := Operators()
+	if !slices.Equal(operators, want) {
+		t.Fatalf("Operators() = %v, want %v", operators, want)
+	}
+	for _, b := range bots {
+		if b.Operator == "" || !slices.Contains(operators, b.Operator) {
+			t.Errorf("%s: operator %q is not in Operators()", b.Token, b.Operator)
+		}
+		// Configuration names are looked up in lower case, and one name has one meaning.
+		if b.Operator != strings.ToLower(b.Operator) {
+			t.Errorf("%s: operator %q is not in lower case", b.Token, b.Operator)
+		}
+		if other := Named(b.Operator); other != nil {
+			t.Errorf("%s: operator %q is also the token of %s", b.Token, b.Operator, other.Token)
+		}
+	}
+}
+
+func TestRuns(t *testing.T) {
+	for _, b := range bots {
+		if !Runs(b.Operator, b.Category) {
+			t.Errorf("Runs(%q, %q) = false, and it runs %s", b.Operator, b.Category, b.Token)
+		}
+	}
+	for _, tt := range []struct {
+		operator string
+		category Category
+	}{
+		{"perplexity", Training},
+		{"duckduckgo", User},
+		{"duckduckgo", Training},
+		{"commoncrawl", Search},
+		{"ai2", User},
+		{"google", Training},
+		{"google", Search},
+		{"nobody", User},
+		{"", Training},
+		{"openai", ""},
+		{"openai", "bogus"},
+		{"openai", "ai_search"},
+	} {
+		if Runs(tt.operator, tt.category) {
+			t.Errorf("Runs(%q, %q) = true", tt.operator, tt.category)
+		}
+	}
 }

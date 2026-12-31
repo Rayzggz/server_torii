@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"server_torii/internal/action"
+	"server_torii/internal/aibot"
 	"server_torii/internal/feature"
 	"server_torii/internal/integrity"
 	"server_torii/internal/ratelimit"
@@ -55,9 +56,11 @@ func (w *ruleSetWrapper) missingSections() []string {
 type verifyBotRuleWrapper struct {
 	Enabled bool     `yaml:"enabled"`
 	Bots    []string `yaml:"bots"`
+	Block   []string `yaml:"block"`
 }
 
-// mapVerifyBotRule accepts the crawlers Torii can verify; an empty list verifies none.
+// mapVerifyBotRule accepts the crawlers Torii can verify, and the AI crawlers it can refuse; an
+// empty list verifies or refuses none.
 func mapVerifyBotRule(wrapper *verifyBotRuleWrapper, dest *VerifyBotRule) error {
 	dest.Enabled = wrapper.Enabled
 	dest.Bots = make(map[string]bool, len(wrapper.Bots))
@@ -71,7 +74,47 @@ func mapVerifyBotRule(wrapper *verifyBotRuleWrapper, dest *VerifyBotRule) error 
 		}
 		dest.Bots[bot] = true
 	}
+	dest.Block = make(map[string]bool, len(wrapper.Block))
+	for _, name := range wrapper.Block {
+		bot := strings.ToLower(strings.TrimSpace(name))
+		// google is a search engine in bots, and the operator of AI crawlers here: the bare name
+		// would read as blocking Googlebot.
+		if slices.Contains(Bots, bot) && !slices.Contains(AIBotKinds, bot) {
+			if slices.Contains(aibot.Operators(), bot) {
+				return fmt.Errorf("verify_bot.block: unknown AI crawler %q: alone it is the search engine; for the AI crawlers "+
+					"of %s write %s/ai_user and so on, or one crawler by name", name, bot, bot)
+			}
+			return fmt.Errorf("verify_bot.block: unknown AI crawler %q: it is a search engine, and block takes AI crawlers only", name)
+		}
+		if !blockableAIBot(bot) {
+			// The operators that can stand alone: not the ones that are also a search engine.
+			operators := slices.DeleteFunc(aibot.Operators(), func(operator string) bool { return slices.Contains(Bots, operator) })
+			return fmt.Errorf("verify_bot.block: unknown AI crawler %q: expected a kind (%s), an operator (%s), "+
+				"the two as in openai/ai_search for a kind the operator has, or one crawler: %s",
+				name, strings.Join(AIBotKinds, ", "), strings.Join(operators, ", "), strings.Join(aibot.Tokens(), ", "))
+		}
+		if dest.Block[bot] {
+			return fmt.Errorf("verify_bot.block: %s is listed twice", bot)
+		}
+		// A kind cannot be both let through and refused. One crawler of a kind that is let
+		// through can be refused: the others of the kind are still let through.
+		if dest.Bots[bot] {
+			return fmt.Errorf("verify_bot: %s is in both bots and block", bot)
+		}
+		dest.Block[bot] = true
+	}
 	return nil
+}
+
+// blockableAIBot reports whether name, in lower case, is one verify_bot.block takes: a kind of
+// AI crawler, an operator, an operator and a kind it has a crawler of, or one crawler.
+func blockableAIBot(name string) bool {
+	if slices.Contains(AIBotKinds, name) || slices.Contains(aibot.Operators(), name) || aibot.Named(name) != nil {
+		return true
+	}
+	operator, kind, ok := strings.Cut(name, "/")
+	category, isKind := strings.CutPrefix(kind, "ai_")
+	return ok && isKind && aibot.Runs(operator, aibot.Category(category))
 }
 
 type browserIntegrityRuleWrapper struct {

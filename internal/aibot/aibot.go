@@ -17,6 +17,7 @@ import (
 	"net/netip"
 	"path"
 	"server_torii/internal/iptrie"
+	"slices"
 	"strings"
 )
 
@@ -37,6 +38,8 @@ type Bot struct {
 	// Token is the product token of the crawler's User-Agent, as its operator writes it.
 	Token    string
 	Category Category
+	// Operator is who runs the crawler, in lower case: openai, anthropic and so on.
+	Operator string
 
 	lower string
 	// lists are the files in ranges/ with the addresses its operator publishes for the crawler.
@@ -44,42 +47,83 @@ type Bot struct {
 	lists []string
 }
 
-func bot(token string, category Category, lists ...string) Bot {
-	return Bot{Token: token, Category: category, lower: strings.ToLower(token), lists: lists}
+func bot(operator, token string, category Category, lists ...string) Bot {
+	return Bot{Token: token, Category: category, Operator: operator, lower: strings.ToLower(token), lists: lists}
 }
 
 // bots are the AI crawlers, in the order they are looked for: training crawlers first, so a
 // User-Agent that names one of them is taken for it, whatever else it names.
 var bots = []Bot{
-	bot("GPTBot", Training, "openai-gptbot"),
-	bot("ClaudeBot", Training, "anthropic-bots"),
-	bot("meta-externalagent", Training),
-	bot("Amazonbot", Training, "amazon-amazonbot"),
-	bot("CCBot", Training, "commoncrawl-ccbot"),
-	bot("MistralAI-Training", Training),
-	bot("KimiBot", Training, "kimi-kimibot"),
-	bot("AI2Bot", Training),
+	bot("openai", "GPTBot", Training, "openai-gptbot"),
+	bot("anthropic", "ClaudeBot", Training, "anthropic-bots"),
+	bot("meta", "meta-externalagent", Training),
+	bot("amazon", "Amazonbot", Training, "amazon-amazonbot"),
+	bot("commoncrawl", "CCBot", Training, "commoncrawl-ccbot"),
+	bot("mistral", "MistralAI-Training", Training),
+	bot("kimi", "KimiBot", Training, "kimi-kimibot"),
+	bot("ai2", "AI2Bot", Training),
 
-	bot("OAI-SearchBot", Search, "openai-searchbot"),
-	bot("Claude-SearchBot", Search, "anthropic-bots"),
-	bot("PerplexityBot", Search, "perplexity-perplexitybot"),
-	bot("meta-webindexer", Search),
-	bot("Amzn-SearchBot", Search, "amazon-searchbot"),
-	bot("MistralAI-Index", Search, "mistral-index"),
-	bot("Kimi-SearchBot", Search, "kimi-searchbot"),
-	bot("DuckAssistBot", Search, "duckduckgo-duckassistbot"),
+	bot("openai", "OAI-SearchBot", Search, "openai-searchbot"),
+	bot("anthropic", "Claude-SearchBot", Search, "anthropic-bots"),
+	bot("perplexity", "PerplexityBot", Search, "perplexity-perplexitybot"),
+	bot("meta", "meta-webindexer", Search),
+	bot("amazon", "Amzn-SearchBot", Search, "amazon-searchbot"),
+	bot("mistral", "MistralAI-Index", Search, "mistral-index"),
+	bot("kimi", "Kimi-SearchBot", Search, "kimi-searchbot"),
+	bot("duckduckgo", "DuckAssistBot", Search, "duckduckgo-duckassistbot"),
 
-	bot("ChatGPT-User", User, "openai-chatgpt-user"),
-	bot("Claude-User", User, "anthropic-bots"),
+	bot("openai", "ChatGPT-User", User, "openai-chatgpt-user"),
+	bot("anthropic", "Claude-User", User, "anthropic-bots"),
 	// A browser that Claude drives: the User-Agent of Chrome with this token added.
-	bot("Claude-Agent", User, "anthropic-claude-agent"),
-	bot("Perplexity-User", User, "perplexity-user"),
-	bot("Google-Agent", User, "google-agents"),
-	bot("Google-GeminiNotebook", User, "google-fetchers"),
-	bot("meta-externalfetcher", User),
-	bot("Amzn-User", User, "amazon-user"),
-	bot("MistralAI-User", User, "mistral-user"),
-	bot("Kimi-User", User, "kimi-user"),
+	bot("anthropic", "Claude-Agent", User, "anthropic-claude-agent"),
+	bot("perplexity", "Perplexity-User", User, "perplexity-user"),
+	bot("google", "Google-Agent", User, "google-agents"),
+	bot("google", "Google-GeminiNotebook", User, "google-fetchers"),
+	bot("meta", "meta-externalfetcher", User),
+	bot("amazon", "Amzn-User", User, "amazon-user"),
+	bot("mistral", "MistralAI-User", User, "mistral-user"),
+	bot("kimi", "Kimi-User", User, "kimi-user"),
+}
+
+// Named returns the AI crawler with the product token, in any case, or nil when there is none.
+func Named(token string) *Bot {
+	token = strings.ToLower(token)
+	for i := range bots {
+		if bots[i].lower == token {
+			return &bots[i]
+		}
+	}
+	return nil
+}
+
+// Tokens returns the product tokens of the AI crawlers.
+func Tokens() []string {
+	tokens := make([]string, len(bots))
+	for i := range bots {
+		tokens[i] = bots[i].Token
+	}
+	return tokens
+}
+
+// Operators returns who runs the AI crawlers, each once, in the order the crawlers are listed.
+func Operators() []string {
+	var operators []string
+	for i := range bots {
+		if !slices.Contains(operators, bots[i].Operator) {
+			operators = append(operators, bots[i].Operator)
+		}
+	}
+	return operators
+}
+
+// Runs reports whether the operator runs a crawler of the category.
+func Runs(operator string, category Category) bool {
+	for i := range bots {
+		if bots[i].Operator == operator && bots[i].Category == category {
+			return true
+		}
+	}
+	return false
 }
 
 // Identify returns the AI crawler the User-Agent names, or nil when it names none.

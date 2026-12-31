@@ -166,6 +166,23 @@ func (c *Context) aiBotNamed() *aibot.Bot {
 	return c.aiBot
 }
 
+// aiBotName returns the product token of the AI crawler the User-Agent names, as its operator
+// writes it, or "" when it names none.
+func (c *Context) aiBotName() string {
+	if bot := c.aiBotNamed(); bot != nil {
+		return bot.Token
+	}
+	return ""
+}
+
+// aiBotOperator returns who runs the AI crawler the User-Agent names, or "" when it names none.
+func (c *Context) aiBotOperator() string {
+	if bot := c.aiBotNamed(); bot != nil {
+		return bot.Operator
+	}
+	return ""
+}
+
 // aiBotCategory returns what the AI crawler the User-Agent names fetches pages for, or "" when
 // it names none.
 func (c *Context) aiBotCategory() string {
