@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"server_torii/internal/action"
+	"server_torii/internal/uriform"
 	"strings"
 	"testing"
 )
@@ -132,5 +133,63 @@ func TestCustomRulesReferToLists(t *testing.T) {
 				t.Fatalf("error = %v, want one containing %q", err, tt.want)
 			}
 		})
+	}
+}
+
+// What a URL list holds depends on its action: a list that lets requests off needs every form
+// of the URI and looks at the path alone; any other list needs one form.
+func TestURLListsByAction(t *testing.T) {
+	entries := []string{"/health", `regex:^/static/`, `regex:\.css$`}
+	allow := MustNewList("allow", ListURL, action.ActionAllow, entries...)
+	block := MustNewList("block", ListURL, action.ActionBlock, entries...)
+	challenge := MustNewList("challenge", ListURL, action.ActionChallenge, entries...)
+	named := MustNewList("named", ListURL, action.ActionNone, entries...)
+	for uri, want := range map[string]struct{ letsOff, applies bool }{
+		"/health":             {true, true},
+		"/%68ealth":           {false, true},
+		"/static/a":           {true, true},
+		"/static/../account":  {false, true},
+		"//static/a":          {false, true},
+		"/a.css?v=1":          {true, false}, // the block list sees the query
+		"/account?x=.css":     {false, true},
+		"/account?x=.css#top": {false, true},
+		"/account":            {false, false},
+	} {
+		if got := allow.Matches(netip.Addr{}, uriform.Of(uri)); got != want.letsOff {
+			t.Errorf("allow list, %s: %v, want %v", uri, got, want.letsOff)
+		}
+		for _, list := range []*List{block, challenge, named} {
+			if got := list.Matches(netip.Addr{}, uriform.Of(uri)); got != want.applies {
+				t.Errorf("list %s, %s: %v, want %v", list.Name, uri, got, want.applies)
+			}
+		}
+		// The traffic analyzer leaves alone what the allow list lets off, and nothing else.
+		if got := NewListSet(block, allow).AllowsURL(uri); got != want.letsOff {
+			t.Errorf("AllowsURL(%s) = %v, want %v", uri, got, want.letsOff)
+		}
+	}
+	if NewListSet(block, challenge, named).AllowsURL("/health") {
+		t.Error("AllowsURL without an allow list")
+	}
+}
+
+// A regular expression of an allow list that needs the query can never match. The configuration
+// is valid and says so.
+func TestAllowListThatNeedsTheQueryIsReported(t *testing.T) {
+	dir := listsDirectory(t, `lists:
+  - {name: url_allow, enabled: true, type: url, file: allow.conf, action: allow}
+  - {name: url_block, enabled: true, type: url, file: block.conf, action: block}
+  - {name: office, enabled: true, type: ip, file: office.conf, action: allow}
+`, map[string]string{
+		"allow.conf":  "/search?q=1\nregex:^/feed\\?format=\nregex:^/static/\n",
+		"block.conf":  "regex:\\?debug=\n",
+		"office.conf": "192.0.2.0/24\n",
+	})
+	snap, err := LoadSnapshot(&MainConfig{ErrorPage: "../../config_example/error_page", Sites: []Site{{ID: "shop", RulePath: dir}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Warnings) != 1 || !strings.Contains(snap.Warnings[0], `site shop: list "url_allow": regex:^/feed\?format= never matches`) {
+		t.Fatalf("Warnings = %q", snap.Warnings)
 	}
 }

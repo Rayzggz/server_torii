@@ -9,6 +9,7 @@ import (
 	"server_torii/internal/action"
 	"server_torii/internal/feature"
 	"server_torii/internal/iptrie"
+	"server_torii/internal/uriform"
 	"server_torii/internal/urllist"
 	"strings"
 )
@@ -89,17 +90,29 @@ func (l *List) ContainsAddr(addr netip.Addr) bool {
 	return l != nil && l.Type == ListIP && l.ips.Contains(addr)
 }
 
-// ContainsURL reports whether a URL list matches uri.
+// ContainsURL reports whether a request for uri is on a URL list. See Matches.
 func (l *List) ContainsURL(uri string) bool {
-	return l != nil && l.Type == ListURL && l.urls.Match(uri)
+	return l != nil && l.Type == ListURL && l.matchesURL(uriform.Of(uri))
 }
 
 // Matches reports whether the request of the client at addr for uri is on the list.
-func (l *List) Matches(addr netip.Addr, uri string) bool {
+//
+// Whether a URL is on a list depends on the action of the list. An allow list needs every form
+// of the URI to match, and its regular expressions see the path only: part of a site that is
+// let off must not open the rest of it. Any other list needs one form to match, so a client
+// does not get around it by spelling the URL in another way. See package urllist.
+func (l *List) Matches(addr netip.Addr, uri uriform.Forms) bool {
 	if l.Type == ListIP {
 		return l.ips.Contains(addr)
 	}
-	return l.urls.Match(uri)
+	return l.matchesURL(uri)
+}
+
+func (l *List) matchesURL(uri uriform.Forms) bool {
+	if l.Action == action.ActionAllow {
+		return l.urls.LetsOff(uri)
+	}
+	return l.urls.Applies(uri)
 }
 
 // ListSet is the lists of a site, in the order of its Server.yml.
@@ -161,6 +174,21 @@ func (s *ListSet) referenced(name string, want ListType) (*List, error) {
 		return nil, fmt.Errorf("list %q holds %s entries, the field needs a list of type %s", name, l.Type, want)
 	}
 	return l, nil
+}
+
+// warnings returns what is wrong with the lists without making them invalid.
+func (s *ListSet) warnings() []string {
+	var warnings []string
+	for _, l := range s.All() {
+		if l.Type != ListURL || l.Action != action.ActionAllow {
+			continue
+		}
+		for _, entry := range l.urls.NeedQuery() {
+			warnings = append(warnings, fmt.Sprintf("list %q: %s never matches: a regular expression of an allow list is compared with the path, without the query; "+
+				"write the URI with its query as an exact entry, or a custom rule with http.request.uri.query", l.Name, entry))
+		}
+	}
+	return warnings
 }
 
 // AllowsAddr and AllowsURL report whether an enabled allow list holds the address or URL. The

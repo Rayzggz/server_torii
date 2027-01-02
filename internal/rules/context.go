@@ -8,6 +8,7 @@ import (
 	"server_torii/internal/integrity"
 	"server_torii/internal/request"
 	"server_torii/internal/scanner"
+	"server_torii/internal/uriform"
 	"strconv"
 	"strings"
 )
@@ -24,10 +25,15 @@ type Context struct {
 	ipDone bool
 	ip     netip.Addr
 
-	uriDone bool
-	path    string
-	query   string
-	args    url.Values
+	// forms are the forms of the request URI, and form is the one the fields about its path are
+	// read from: Program sets it before it evaluates an expression. Every other field is the
+	// same for all forms.
+	forms uriform.Forms
+	form  uriform.Form
+
+	queryDone bool
+	query     string
+	args      url.Values
 
 	cookiesDone bool
 	cookies     map[string]string
@@ -47,7 +53,7 @@ type Context struct {
 
 // NewContext builds an evaluation context; evidence may be nil.
 func NewContext(req *request.UserRequest, evidence BrowserEvidence) *Context {
-	return &Context{req: req, evidence: evidence}
+	return &Context{req: req, evidence: evidence, forms: req.URIForms()}
 }
 
 func (c *Context) header(name string) string {
@@ -62,41 +68,28 @@ func (c *Context) clientIP() netip.Addr {
 	return c.ip
 }
 
-func (c *Context) parseURI() {
-	if c.uriDone {
+func (c *Context) parseQuery() {
+	if c.queryDone {
 		return
 	}
-	c.uriDone = true
-	uri := c.req.Uri
-	if i := strings.IndexByte(uri, '#'); i >= 0 {
-		uri = uri[:i]
-	}
-	c.path = uri
-	if i := strings.IndexByte(uri, '?'); i >= 0 {
-		c.path = uri[:i]
-		c.query = uri[i+1:]
-	}
+	c.queryDone = true
+	_, c.query = uriform.Split(c.req.Uri)
 	// ParseQuery keeps every pair it could parse, which is what a rule wants for malformed input.
 	c.args, _ = url.ParseQuery(c.query)
 }
 
-func (c *Context) uriPath() string {
-	c.parseURI()
-	return c.path
-}
-
 func (c *Context) uriQuery() string {
-	c.parseURI()
+	c.parseQuery()
 	return c.query
 }
 
 func (c *Context) uriArg(name string) string {
-	c.parseURI()
+	c.parseQuery()
 	return c.args.Get(name)
 }
 
 func (c *Context) uriExtension() string {
-	ext := path.Ext(c.uriPath())
+	ext := path.Ext(c.form.Path)
 	return strings.ToLower(strings.TrimPrefix(ext, "."))
 }
 

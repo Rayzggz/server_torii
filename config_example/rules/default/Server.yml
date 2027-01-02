@@ -13,10 +13,24 @@
 #            for a location by this name: `torii_features "-url_block +ip_challenge";`
 #   enabled  whether the action applies. Custom rules that refer to the list are not affected.
 #   type     ip:  one address or CIDR per line, IPv4 or IPv6
-#            url: one URL per line, matched exactly against the request URI with its query
-#                 string, or `regex:` followed by a regular expression
+#            url: one URL per line with its query string, or `regex:` followed by a regular
+#                 expression; see below for what they are compared with
 #   action   allow | block | challenge. Leave it out for a list that only custom rules use,
 #            as `ip.src in $office` or `http.request.uri.path in $admin_paths`.
+#
+# nginx serves the same path for many spellings of it: //admin, /%61dmin and /x/../admin are all
+# /admin. So a URL list is tried on every form of a request: the URI as the client typed it, and
+# the path nginx makes of it, with the escapes decoded once, "." and ".." resolved and repeated
+# slashes joined. A path nginx would make with `merge_slashes off` is tried as well, because Torii
+# does not know that setting.
+#   block, challenge: an entry applies when one of the forms matches. Both kinds of entry see the
+#            query string: /admin does not apply to /admin?x=1.
+#   allow:   a URL has to be typed exactly as it is written here, query string included. A regular
+#            expression has to match every form, and sees only the path: `regex:\.css$` lets
+#            /site.css?v=2 off and not /account?x=.css. To let a request off for its query string
+#            write the whole URI, or a custom rule with http.request.uri.query.
+# A path with escapes has two forms, as typed and decoded, and an allow expression has to match
+# both of them: `regex:^/my(%20| )files/`.
 #
 # Blank lines and lines starting with `#` are skipped in the files; any other line that is not
 # valid rejects the whole configuration.
@@ -268,8 +282,16 @@ custom_rules: # Cloudflare-style expression rules, evaluated top to bottom after
   #   "openai", "anthropic", "meta", "amazon", "commoncrawl", "mistral", "kimi", "ai2", "perplexity",
   #   "duckduckgo" or "google". Both are "" for any other client, and compared as written: "GPTBot", not "gptbot".
   #   http.request.method is the method of the client request, also when it has a body the check never sees
+  # http.request.uri, http.request.uri.path and http.request.uri.path.extension are read from every form of the
+  #   URI, like the URL lists above: as the client typed it, and as the path nginx makes of it (//admin, /%61dmin
+  #   and /x/../admin are /admin). The expression is evaluated once for each form. block, challenge and log apply
+  #   when it holds for one of them; allow, skip and continue only when it holds for all of them.
+  #   Write a path decoded: eq "/my files/a" catches every spelling. An expression that has to hold for all
+  #   forms of a path with escapes, or a "not" in front of one, needs both: in {"/my files/a" "/my%20files/a"}.
   # Operators: eq ==, ne !=, contains, wildcard, strict wildcard, matches ~, in {...}, lt le gt ge (numbers only: len() and http.connection.requests)
-  #   in $name tests a field against a list above: an IP field against an ip list, a string field against a url list
+  #   in $name tests a field against a list above: an IP field against an ip list, a string field against a url list.
+  #   It is part of the expression: the value is compared with the entries as they are written, and the action of
+  #   the list plays no part. In matches, a dot matches a line break too, which is what %0A in a path decodes to
   # Logic: not !, and &&, xor ^^, or || (in this precedence order), parentheses
   # Functions: lower(), upper(), url_decode(), len(), starts_with(f, "x"), ends_with(f, "x")
   # Actions: allow (pass now, skip every later check), skip (skip the checks in `skip`, keep evaluating rules),

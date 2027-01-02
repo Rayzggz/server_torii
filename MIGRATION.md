@@ -187,6 +187,22 @@ rejected with a message that says so. Rates are unchanged: `"150/10s"`.
   a regular expression write `regex:` in front: `regex:^/api/v[0-9]+/`. Go through your URL
   lists: a 1.x line such as `/index.html` was a regular expression and is now exact, and
   `^/admin` must become `regex:^/admin`.
+- **A URL is compared as the client typed it and as nginx reads it.** 1.x saw only what was
+  typed, so `//admin`, `/%61dmin` and `/x/../admin` got past a list with `/admin`, and
+  `/api/v1/../../account` was let off by `^/api/v[0-9]+/`. 2.0 also compares the path nginx
+  makes of the request: escapes decoded once, `.` and `..` resolved, repeated slashes joined.
+  - In a list that blocks or challenges, an entry applies when either of them matches. It still
+    sees the query string. There is nothing to change.
+  - In an **allow** list, an entry without `regex:` still lets off exactly the URI it says and no
+    other spelling. A `regex:` entry has to match both, and **no longer sees the query string**:
+    `regex:\.css$` lets `/site.css?v=2` off and not `/account?x=.css`. To let requests off for
+    their query string, write the whole URI as an exact entry, or a custom rule with
+    `http.request.uri.query`. An expression that needs a `?` to match is reported as a warning at
+    start and by `-check-config`.
+  - A path with escapes is typed in one way and read in another, and a `regex:` entry of an allow
+    list has to match both: `^/my%20files/` becomes `regex:^/my(%20| )files/`.
+  - Custom rules work the same way: `block`, `challenge` and `log` apply when the expression holds
+    for either, `allow`, `skip` and `continue` only when it holds for both.
 - **An invalid line rejects the configuration.** 1.x skipped it.
 - IP lists take IPv4 and IPv6 addresses and CIDR ranges.
 - Blank lines and lines starting with `#` are skipped.

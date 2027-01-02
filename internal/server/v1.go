@@ -7,6 +7,7 @@ import (
 	"server_torii/internal/config"
 	"server_torii/internal/feature"
 	"server_torii/internal/request"
+	"server_torii/internal/uriform"
 	"strings"
 )
 
@@ -88,6 +89,7 @@ func (s *Server) v1Request(w http.ResponseWriter, r *http.Request) (request.User
 	}
 	// Parsed once here for every check.
 	reqData.Addr = request.ParseAddr(reqData.RemoteIP)
+	reqData.Forms = uriform.Of(reqData.Uri)
 	if reqData.Method == "" {
 		reqData.Method = r.Method
 	}

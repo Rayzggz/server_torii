@@ -3,6 +3,7 @@ package request
 import (
 	"errors"
 	"net/netip"
+	"server_torii/internal/uriform"
 	"testing"
 )
 
@@ -35,6 +36,30 @@ func TestClientAddr(t *testing.T) {
 	}
 	if got := (UserRequest{RemoteIP: "unix:"}).ClientAddr(); got.IsValid() {
 		t.Errorf("not an address: got %s", got)
+	}
+}
+
+// A request the server received carries the forms of its URI; one built without them, or whose
+// URI was changed since, has them worked out from the URI.
+func TestURIForms(t *testing.T) {
+	count := func(forms uriform.Forms) int {
+		n := 0
+		forms.Any(func(uriform.Form) bool { n++; return false })
+		return n
+	}
+	req := UserRequest{Uri: "/%61//../b", Forms: uriform.Of("/%61//../b")}
+	if got := count(req.URIForms()); got != 3 {
+		t.Errorf("filled: %d forms, want 3", got)
+	}
+	req.Uri = "/b"
+	if forms := req.URIForms(); count(forms) != 1 || forms.Target() != "/b" {
+		t.Errorf("after a change of Uri: %+v", forms)
+	}
+	if got := count(UserRequest{Uri: "//b"}.URIForms()); got != 2 {
+		t.Errorf("not filled: %d forms, want 2", got)
+	}
+	if (UserRequest{}).URIForms().Refused() {
+		t.Error("a request without a URI is refused")
 	}
 }
 

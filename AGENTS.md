@@ -57,7 +57,8 @@ internal/
   feature/     检查的唯一清单:顺序、名字、开关位、能否被 skip
   check/       每个检查的实现(Lists、CustomRules、…、Challenge),以及 CAPTCHA、cookie、爬虫 DNS 验证
   action/      Verdict/Decision(管线状态)、Action 词汇表、ActionRuleEngine(临时规则)、URI 归一化
-  request/     UserRequest:每个请求解析一次的数据(地址、国家、客户端 key)
+  request/     UserRequest:每个请求解析一次的数据(地址、国家、客户端 key、URI 的各个形式)
+  uriform/     把请求目标换算成 nginx 实际使用的路径(解码一次、处理 . 和 ..、合并斜杠),给出规则要比对的各个形式
   state/       Runtime:进程级共享状态与接口(限速计数器、规则引擎、日志、分析器、gossip)
   config/      torii.yml 与每站点 Server.yml 的模型、严格解码、校验、映射、快照与热重载
   rules/       自定义规则表达式:lexer → parser(带类型检查)→ 可并发求值的 Program
@@ -76,6 +77,7 @@ tests/e2e/        Bash 端到端测试:lib.sh(工具)、scenarios/<组>.sh、fix
 ```
 
 包依赖方向(不要反过来引用):`server → check → state → {config, action, ratelimit, logx, request}`;
+`uriform` 是叶子包,`request/urllist/rules/config` 都用它;
 `config` 依赖 `action/feature/rules/scanner/integrity/aibot/ratelimit`,不依赖 `state`;`state` 通过接口
 (`state/interfaces.go`)使用 analyzer、gossip 和爬虫验证器,**不 import 它们**。
 
@@ -85,7 +87,7 @@ tests/e2e/        Bash 端到端测试:lib.sh(工具)、scenarios/<组>.sh、fix
    ALTCHA 出题、外部挑战回调、健康检查)、`<web_path>/gossip`、`<web_path>/health_check`。
 2. `v1Request`(`server/v1.go`)读连接器的固定请求头 `Torii-Site / Torii-Client-IP / Torii-URI / Torii-Host /
    Torii-Method / Torii-Features`,**一次性**算好:解析地址(不是 IP 直接 400)、取配置快照、定位站点
-   (未知站点返回 500 且不带决策头)、客户端 key、国家、功能开关位。回答里没有 `Torii-Decision` 表示"没做出决策",
+   (未知站点返回 500 且不带决策头)、客户端 key、国家、URI 的各个形式、功能开关位。回答里没有 `Torii-Decision` 表示"没做出决策",
    由连接器的 `torii_on_error` 处理。
 3. `runChecks`(`server/checker.go`)按 `feature.Pipeline()` 的顺序跑检查:
 
@@ -113,6 +115,12 @@ tests/e2e/        Bash 端到端测试:lib.sh(工具)、scenarios/<组>.sh、fix
 - 凡是"数客户端"的地方(限速、临时规则、分析器、cookie 绑定)一律用 `reqData.ClientKey()`:
   IPv4 是地址本身,IPv6 是 `ipv6_prefix`(默认 /64)网段的首地址。需要真实地址(列表、GeoIP、DNS 验证)时用
   `ClientAddr()`。日志和页面显示用 `RemoteIP`。
+- `reqData.Uri` 是客户端发来的原文,用于日志、签名、计数键,以及自带解码的 scanner。拿**站点的规则比对路径**时用 `reqData.URIForms()`:
+  原文、按 `merge_slashes on` 归一化、按 `merge_slashes off` 归一化,去重后通常只有一个。
+  对请求不利或只记录的(block、challenge、log)任一形式匹配就生效(`Forms.Any`);放行类的(列表的 allow,规则的
+  allow、skip、continue)要所有形式都匹配(`Forms.All`),nginx 会拒绝的目标一律不放行。允许列表的正则只看路径,不看查询串。
+  归一化必须与 nginx 的 `ngx_http_parse_complex_uri` 逐字节一致,改它要拿真 nginx 的 `$uri` 对照。
+  `action.CleanPath` 和 scanner 的解码是另外的用途(分组、找特征),不能拿来判断路径。
 - 限速计数器、临时规则、日志、分析器状态全部**按站点 ID 隔离**。
 - SIGHUP 依次做:重开日志文件 → 重读 `log_level`(torii.yml 里只有这一项会热更新)→ 重载 GeoIP → 重载所有站点规则。
   torii.yml 的其他项要重启。
@@ -200,6 +208,7 @@ torii.yml 的新项同理:`config/model.go`(带 `validate` 标签)、`config/def
 ### 自定义规则表达式
 
 加字段改 `rules/eval.go`(`fields`/`mapFields`),取值逻辑放 `rules/context.go` 并做成惰性、只算一次;
+与路径有关的字段从 `ctx.form` 取,不能缓存:整条表达式对 URI 的每个形式各求值一次。
 加函数改 `parser.go` 的 `parseCall`;加运算符要同时改 `operatorAliases` 和 `operatorsByKind`。
 表达式在加载配置时编译并做类型检查,求值路径上不能有会失败的解析。更新示例 `Server.yml` 里
 `custom_rules` 上方的字段清单。

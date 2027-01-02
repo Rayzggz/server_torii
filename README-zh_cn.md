@@ -20,9 +20,9 @@
 * 跳转外部清洗（借助 Cloudflare 等服务清洗）
 * IP 地址阻止列表 
 * IP 地址允许列表
-* URL 阻止列表 
-* URL 允许列表
-* 自定义规则（类 Cloudflare 表达式，可匹配 IP、国家、URI、Referer、User-Agent、请求头和 Cookie）
+* URL 阻止列表（路径写成 `//admin`、`/%61dmin`、`/x/../admin` 也照样阻止）
+* URL 允许列表（同时比对 nginx 实际使用的路径，`/api/../account` 不会因为 `/api/` 而放行）
+* 自定义规则（类 Cloudflare 表达式，可匹配 IP、国家、URI、Referer、User-Agent、请求头和 Cookie；路径换种写法也能匹配）
 
 ## ⬆️ 从 1.x 升级
 

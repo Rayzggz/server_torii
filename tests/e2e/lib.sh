@@ -123,6 +123,8 @@ setup_cluster() {
         done
         printf '/exact-site\n' >> "$node/rules/exact/URL_BlockList.conf"
         printf '/wildcard-site\n' >> "$node/rules/wildcard/URL_BlockList.conf"
+        # Allow entries that leave room for a way around them: a directory and an extension.
+        printf 'regex:^/open/\nregex:\\.css$\n' >> "$node/rules/exact/URL_AllowList.conf"
         sed -i 's/20\/30s/2\/30s/; s/session_ttl: 120s/session_ttl: 2s/' "$node/rules/failures/Server.yml"
         sed -i 's/unknown_action: continue/unknown_action: block/' "$node/rules/unknown/Server.yml"
         # The same site, handing its clients to the external provider instead of showing a CAPTCHA.

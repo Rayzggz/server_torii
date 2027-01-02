@@ -20,9 +20,9 @@ English | [简体中文](README-zh_cn.md)
 * External Mitigation (using services such as Cloudflare for mitigation)
 * IP Address Block List  
 * IP Address Allow List  
-* URL Block List  
-* URL Allow List
-* Custom Rules (Cloudflare-style expressions on IP, country, URI, Referer, User-Agent, headers and cookies)
+* URL Block List (a blocked path stays blocked when it is spelled `//admin`, `/%61dmin` or `/x/../admin`)
+* URL Allow List (applies to the path nginx serves as well, so `/api/../account` is not let off for `/api/`)
+* Custom Rules (Cloudflare-style expressions on IP, country, URI, Referer, User-Agent, headers and cookies; a path is matched however it is spelled)
 
 ## ⬆️ Upgrading from 1.x
 

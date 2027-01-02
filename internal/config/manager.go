@@ -117,6 +117,11 @@ func LoadSnapshot(cfg *MainConfig) (*SiteConfigSnapshot, error) {
 	for _, name := range pages.Missing() {
 		warnings = append(warnings, fmt.Sprintf("error page %s not found in %s; requests for it are answered 500", name, cfg.ErrorPage))
 	}
+	for _, site := range cfg.Sites {
+		for _, warning := range siteRules[site.ID].Lists.warnings() {
+			warnings = append(warnings, fmt.Sprintf("site %s: %s", site.ID, warning))
+		}
+	}
 	return &SiteConfigSnapshot{SiteRules: siteRules, DefaultSite: cfg.DefaultSite, Pages: pages, SitePages: sitePages, Warnings: warnings}, nil
 }
 

@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"net/url"
 	"server_torii/internal/integrity"
+	"server_torii/internal/uriform"
 	"strings"
 )
 
@@ -64,8 +65,8 @@ var fields = map[string]fieldNode{
 	"ip.src.country":                  stringField((*Context).countryCode),
 	"ip.geoip.country":                stringField((*Context).countryCode),
 	"http.host":                       stringField(func(ctx *Context) string { return ctx.req.Host }),
-	"http.request.uri":                stringField(func(ctx *Context) string { return ctx.req.Uri }),
-	"http.request.uri.path":           stringField((*Context).uriPath),
+	"http.request.uri":                stringField(func(ctx *Context) string { return ctx.form.URI }),
+	"http.request.uri.path":           stringField(func(ctx *Context) string { return ctx.form.Path }),
 	"http.request.uri.query":          stringField((*Context).uriQuery),
 	"http.request.uri.path.extension": stringField((*Context).uriExtension),
 	"http.request.method":             stringField(func(ctx *Context) string { return strings.ToUpper(ctx.req.Method) }),
@@ -195,8 +196,23 @@ type Program struct {
 	root boolNode
 }
 
-// Eval reports whether the request in ctx matches the expression.
+// Eval reports whether the request in ctx matches the expression in any form of its URI, which
+// is what a rule against the request asks. The whole expression is judged for one form at a
+// time, so "not" and "in $list" keep their meaning: an expression for everything that is not
+// below /public/ matches a request if one of the paths it stands for is outside /public/.
 func (p *Program) Eval(ctx *Context) bool {
+	return ctx.forms.Any(func(form uriform.Form) bool { return p.evalForm(ctx, form) })
+}
+
+// EvalAll reports whether the request in ctx matches the expression in every form of its URI,
+// which is what a rule that lets the request off asks. A request nginx refuses for its URI
+// matches nothing here, not even "true".
+func (p *Program) EvalAll(ctx *Context) bool {
+	return ctx.forms.All(func(form uriform.Form) bool { return p.evalForm(ctx, form) })
+}
+
+func (p *Program) evalForm(ctx *Context, form uriform.Form) bool {
+	ctx.form = form
 	return p.root.test(ctx)
 }
 

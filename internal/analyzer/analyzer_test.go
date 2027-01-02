@@ -581,3 +581,24 @@ type sharedRules []string
 func (s *sharedRules) ShareRule(site string, kind action.RuleKind, value string, act action.Action, _ time.Duration) {
 	*s = append(*s, site+"|"+string(kind)+"|"+value+"|"+string(act))
 }
+
+// A request is left out of the analysis when the allow list lets it off, and not when it was
+// only typed to look like one the list lets off.
+func TestDetectorCountsRequestsThatImitateTheAllowList(t *testing.T) {
+	h := newDetectorHarness(t, nil)
+	h.rules.Lists = config.NewListSet(config.MustNewList("url_allow", config.ListURL, action.ActionAllow, `regex:^/api/v[0-9]+/`, `regex:\.feed$`))
+	for uri, ignored := range map[string]bool{
+		"/api/v1/users":              true,
+		"/api/v1/users?page=2":       true,
+		"/api/v1/../../search":       false,
+		"/api/v1/%2e%2e/%2e%2e/news": false,
+		"/search?x=.feed":            false,
+		"/search#.feed":              false,
+		"/news.feed":                 true,
+	} {
+		det := &detection{ctx: &analysisContext{Rule: h.rules}}
+		if got := det.ignoredRequest(LogEntry{IP: "10.4.0.1", URI: uri}); got != ignored {
+			t.Errorf("%s: ignored = %v, want %v", uri, got, ignored)
+		}
+	}
+}

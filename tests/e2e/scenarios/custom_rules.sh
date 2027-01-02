@@ -26,6 +26,13 @@ test_custom_rules() {
     expect pass 1 198.51.100.80 "$custom" /e2e/list
     expect block 1 198.18.0.6 "$custom" /protected/123 default_site -A 'Mozilla/5.0 ListRef/1.0'
     expect pass 1 198.18.0.6 "$custom" /protected/abc default_site -A 'Mozilla/5.0 ListRef/1.0'
+    # A rule against a path applies to every spelling of it. continue and skip let a request off,
+    # so they need the path to be typed as the rule has it; the rule after them blocks these.
+    expect block 1 198.18.0.6 "$custom" //protected/%3123 default_site --path-as-is -A 'Mozilla/5.0 ListRef/1.0'
+    expect challenge 1 198.18.3.2 "$custom" /x/..//e2e/%63hallenge default_site --path-as-is
+    expect block 1 198.18.3.3 "$custom" //e2e/continue default_site --path-as-is
+    assert_eq "$HTTP_REASON" CustomRules:unreachable-block 'the rule continue did not skip'
+    expect block 1 198.18.3.4 "$custom" /e2e/%73kip
     # IP allow list runs before custom rules.
     expect pass 1 198.51.100.10 "$custom_ip_allow" /neutral default_site -H 'Referer: https://spam.e2e/'
     # allow ends the pipeline, so the later flood check never counts these requests.
@@ -36,4 +43,9 @@ test_custom_rules() {
     done
     for ((k=1; k<=5; k++)); do expect pass 1 198.18.0.5 "$custom_flood" "/api/v1/$k"; done
     expect rate_limit 1 198.18.0.5 "$custom_flood" /api/v1/6
+    # A key does not take the rest of the site out of the flood check by way of /api/.
+    for ((k=1; k<=5; k++)); do
+        expect pass 1 198.18.0.7 "$custom_flood" "/api/%2e%2e/item/$k" default_site --path-as-is -H 'X-Api-Key: e2e'
+    done
+    expect rate_limit 1 198.18.0.7 "$custom_flood" /api/../item/6 default_site --path-as-is -H 'X-Api-Key: e2e'
 }

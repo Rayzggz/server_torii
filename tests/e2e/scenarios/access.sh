@@ -24,4 +24,20 @@ test_access() {
     for uri in /challenge /protected/123; do expect challenge 1 203.0.113.111 0000000000100000 "$uri"; done
     expect pass 1 203.0.113.111 0000000000100000 /protected/abc
     expect block 1 198.51.100.41 0110000000000000 /allowed
+
+    # An entry against a URL applies to every spelling of it. curl would resolve the dots itself
+    # without --path-as-is.
+    for uri in //blocked /%62locked /x/../blocked /x/%2e%2E/blocked /x/..%2fblocked //private/123 /%70rivate/%3123; do
+        expect block 1 203.0.113.110 0001000000000000 "$uri" default_site --path-as-is
+    done
+    expect challenge 1 203.0.113.111 0000000000100000 /./%70rotected/123 default_site --path-as-is
+    expect pass 1 203.0.113.110 0001000000000000 '/neutral?next=/../blocked'
+    # An entry that lets requests off does so for the path nginx serves and not for the query. The
+    # site challenges every request its allow list does not let off.
+    for uri in /allowed /open/page '/open/a%20b?next=/../x' '/site.css?v=2'; do
+        expect pass 1 203.0.113.112 0010001000000000 "$uri" exact.e2e.test
+    done
+    for uri in //allowed /%61llowed '/allowed?x=1' /open/../page /open/%2e%2e/page /open/..%2Fpage '/page?x=.css' '/page?.css'; do
+        expect challenge 1 203.0.113.112 0010001000000000 "$uri" exact.e2e.test --path-as-is
+    done
 }

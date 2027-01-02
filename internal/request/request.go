@@ -4,6 +4,7 @@ package request
 import (
 	"net/http"
 	"net/netip"
+	"server_torii/internal/uriform"
 	"strings"
 )
 
@@ -25,7 +26,11 @@ type UserRequest struct {
 	// Key identifies the client wherever clients are counted or remembered: rate counters,
 	// temporary rules, the traffic analyzer. See Key.
 	Key string
+	// Uri is the request target exactly as the client typed it, for logs, signatures and keys.
+	// What tells paths apart uses URIForms: nginx serves the same path for many spellings.
 	Uri string
+	// Forms is uriform.Of(Uri), worked out once when the request arrives. See URIForms.
+	Forms uriform.Forms
 	// FeatureControl has the feature.Check control bit of every check that is switched on.
 	FeatureControl uint16
 	// ListOverrides switches lists of the site on or off for this request, by name, whatever
@@ -143,6 +148,16 @@ func (r UserRequest) ClientKey() string {
 		return r.Key
 	}
 	return Key(r.ClientAddr(), r.RemoteIP, DefaultIPv6PrefixBits)
+}
+
+// URIForms returns the forms of Uri that URL lists and custom rules are tried on. The server
+// fills Forms for every request it receives; for a request built without it, or one whose Uri
+// was changed since, they are worked out here.
+func (r UserRequest) URIForms() uriform.Forms {
+	if r.Uri != "" && r.Forms.Target() == r.Uri {
+		return r.Forms
+	}
+	return uriform.Of(r.Uri)
 }
 
 // ListEnabled reports whether the action of the list called name applies to the request:

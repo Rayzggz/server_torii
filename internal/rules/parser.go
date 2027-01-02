@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"server_torii/internal/uriform"
 	"strconv"
 	"strings"
 )
@@ -253,7 +254,7 @@ func (p *parser) parseLiteralPredicate(k kind, op string) (func(value) bool, err
 		}
 		return func(v value) bool { return re.MatchString(v.s) }, nil
 	default: // matches
-		re, err := regexp.Compile(lit)
+		re, err := uriform.CompileRegexp(lit)
 		if err != nil {
 			return nil, p.errorf(t, "invalid regular expression: %v", err)
 		}

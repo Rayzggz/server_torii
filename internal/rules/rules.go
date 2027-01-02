@@ -28,6 +28,22 @@ type Rule struct {
 	Program     *Program
 }
 
+// letsOff reports whether the action takes a request out of checks that would judge it.
+func letsOff(act action.Action) bool {
+	return act == action.ActionAllow || act == action.ActionSkip || act == action.ActionContinue
+}
+
+// Matches reports whether the rule applies to the request in ctx. A rule that lets the request
+// off needs the expression to hold for every form of the URI, so "/static/../admin" does not
+// get what "/static/" is granted. A rule that acts against the request, or only logs it, needs
+// one: no spelling of a path gets around it.
+func (r *Rule) Matches(ctx *Context) bool {
+	if letsOff(r.Action) {
+		return r.Program.EvalAll(ctx)
+	}
+	return r.Program.Eval(ctx)
+}
+
 // CustomRules is the ordered rule list of a site; disabled rules are dropped at load time.
 type CustomRules struct {
 	Enabled bool

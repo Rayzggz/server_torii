@@ -26,6 +26,15 @@ test_nginx() {
     expect challenge 1 "$ip" "$challenge"
     assert_contains "$(header Set-Cookie)" __torii_session_id= 'challenge session cookie'
 
+    # A target reaches Torii as the client typed it, a fragment included, while nginx serves the
+    # path it stands for: that path decides what is blocked and what is let off.
+    check 1 "$ip" "$url_block" / default_site --request-target '/x/%2e%2e//%62locked#top'
+    decision block
+    check 1 "$ip" 0010001000000000 / exact.e2e.test --request-target '/account#/../site.css'
+    decision challenge
+    check 1 "$ip" 0010001000000000 / exact.e2e.test --request-target '/open/page#/../account'
+    decision pass
+
     # Nodes with an even number are reached over their Unix socket.
     expect pass 2 "$ip"
     expect block 2 "$ip" "$url_block" /blocked

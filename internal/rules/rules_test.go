@@ -1,10 +1,13 @@
 package rules
 
 import (
+	"fmt"
 	"net/http"
 	"net/netip"
+	"server_torii/internal/action"
 	"server_torii/internal/integrity"
 	"server_torii/internal/request"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -404,5 +407,106 @@ func TestScannerField(t *testing.T) {
 	}
 	if _, err := Compile(`torii.scanner.secrets eq "x"`, nil); err == nil {
 		t.Error("a field that does not exist is accepted")
+	}
+}
+
+// The fields about the path are read from every form of the URI; the rest of a request is the
+// same in all of them. Eval is the question of a rule against the request, EvalAll the one of
+// a rule that lets it off.
+func TestEvalForms(t *testing.T) {
+	lists := stubLists{"open": {"/open", "/a b", "/a%20b"}}
+	for _, tt := range []struct {
+		uri, expr string
+		any, all  bool
+	}{
+		{"/admin/x", `starts_with(http.request.uri.path, "/admin/")`, true, true},
+		{"/%61dmin/x", `starts_with(http.request.uri.path, "/admin/")`, true, false},
+		{"/admin/../x", `starts_with(http.request.uri.path, "/admin/")`, true, false},
+		{"/x", `starts_with(http.request.uri.path, "/admin/")`, false, false},
+		// "not" belongs to the expression: it is not "no form matches".
+		{"/%61dmin/x", `not starts_with(http.request.uri.path, "/admin/")`, true, false},
+		{"/admin/%78", `not starts_with(http.request.uri.path, "/admin/")`, false, false},
+		{"/b/%78", `not starts_with(http.request.uri.path, "/admin/")`, true, true},
+		// Two conditions have to hold for the same form.
+		{"/admin/../x", `starts_with(http.request.uri.path, "/admin/") and http.request.uri.path eq "/x"`, false, false},
+		{"/admin/../x", `starts_with(http.request.uri.path, "/admin/") or http.request.uri.path eq "/x"`, true, true},
+		{"/%61dmin", `http.request.uri.path in {"/admin" "/%61dmin"}`, true, true},
+		{"/%6fpen", `http.request.uri.path in $open`, true, false},
+		{"/%6fpen", `not http.request.uri.path in $open`, true, false},
+		{"/a%20b", `http.request.uri.path in $open`, true, true},
+		{"/a%20%62", `http.request.uri.path in $open`, true, false},
+		// Functions see the form, too.
+		{"/%41dmin", `lower(http.request.uri.path) eq "/admin"`, true, false},
+		{"/%61%62", `len(http.request.uri.path) eq 3`, true, false},
+		{"/%2561dmin", `url_decode(http.request.uri.path) eq "/admin"`, true, false},
+		{"/x.p%68p", `http.request.uri.path.extension eq "php"`, true, false},
+		{"/x.css#.PHP", `http.request.uri.path.extension eq "css"`, true, true},
+		// http.request.uri has the query as it was typed, and the fragment in the typed form only.
+		{"/v%69ew?a=%31#x", `http.request.uri eq "/view?a=%31"`, true, false},
+		{"/v%69ew?a=%31#x", `http.request.uri eq "/v%69ew?a=%31#x"`, true, false},
+		{"/view?", `http.request.uri eq "/view"`, true, false},
+		{"/x#.css", `ends_with(http.request.uri, ".css")`, true, false},
+		// What the request says elsewhere does not depend on the form.
+		{"/%61?a=%31&b=/../", `http.request.uri.query eq "a=%31&b=/../"`, true, true},
+		{"/%61?a=%31#?a=2", `http.request.uri.args["a"] eq "1"`, true, true},
+		{"/%61//../b", `http.user_agent eq "agent" and ip.src eq 192.0.2.1`, true, true},
+		// merge_slashes: /private/x when it is off and /x when it is on.
+		{"/%70rivate//../x", `http.request.uri.path eq "/private/x"`, true, false},
+		{"/%70rivate//../x", `http.request.uri.path eq "/x"`, true, false},
+		{"/%70rivate//../x", `http.request.uri.path in {"/x" "/private/x" "/%70rivate//../x"}`, true, true},
+		// An escaped line break is part of the path and matched by a dot.
+		{"/%70rivate/%0a", `http.request.uri.path matches "^/private/.*$"`, true, false},
+		{"/%70rivate/%0a", `http.request.uri.path wildcard "/private/*"`, true, false},
+		// nginx refuses the target: a rule against it may match, none lets it off.
+		{"/open/%zz", `starts_with(http.request.uri.path, "/open/")`, true, false},
+		{"/open/../..", `true`, true, false},
+	} {
+		prog, err := Compile(tt.expr, lists)
+		if err != nil {
+			t.Fatalf("%s: %v", tt.expr, err)
+		}
+		ctx := NewContext(&request.UserRequest{RemoteIP: "192.0.2.1", Uri: tt.uri, UserAgent: "agent"}, nil)
+		// Asked twice each: evaluating one form leaves nothing behind for the next question.
+		for range 2 {
+			if got := prog.Eval(ctx); got != tt.any {
+				t.Errorf("%s: Eval(%s) = %v, want %v", tt.uri, tt.expr, got, tt.any)
+			}
+			if got := prog.EvalAll(ctx); got != tt.all {
+				t.Errorf("%s: EvalAll(%s) = %v, want %v", tt.uri, tt.expr, got, tt.all)
+			}
+		}
+	}
+}
+
+type stubLists map[string][]string
+
+func (l stubLists) IPMatcher(name string) (func(netip.Addr) bool, error) {
+	return nil, fmt.Errorf("no IP list named %q", name)
+}
+
+func (l stubLists) StringMatcher(name string) (func(string) bool, error) {
+	return func(s string) bool { return slices.Contains(l[name], s) }, nil
+}
+
+// The action of a rule says which of the two questions it asks.
+func TestRuleMatchesByAction(t *testing.T) {
+	prog, err := Compile(`starts_with(http.request.uri.path, "/a/")`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for act, want := range map[action.Action]bool{
+		action.ActionBlock:     true,
+		action.ActionChallenge: true,
+		action.ActionLog:       true,
+		action.ActionAllow:     false,
+		action.ActionSkip:      false,
+		action.ActionContinue:  false,
+	} {
+		rule := &Rule{ID: "r", Action: act, Program: prog}
+		for uri, want := range map[string]bool{"/a/x": true, "/b/x": false, "/a/../b/x": want, "/b/../a/x": want, "/%61/x": want} {
+			if got := rule.Matches(NewContext(&request.UserRequest{RemoteIP: "192.0.2.1", Uri: uri}, nil)); got != want {
+				t.Errorf("%s %s: Matches = %v, want %v", act, uri, got, want)
+			}
+		}
 	}
 }

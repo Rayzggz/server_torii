@@ -1,6 +1,10 @@
 package urllist
 
-import "testing"
+import (
+	"fmt"
+	"server_torii/internal/uriform"
+	"testing"
+)
 
 func TestListMatch(t *testing.T) {
 	list := &List{}
@@ -32,6 +36,122 @@ func TestListMatch(t *testing.T) {
 	}
 }
 
+func listOf(t *testing.T, entries ...string) *List {
+	t.Helper()
+	list := &List{}
+	for _, entry := range entries {
+		if err := list.Add(entry); err != nil {
+			t.Fatalf("Add(%q): %v", entry, err)
+		}
+	}
+	return list
+}
+
+// Applies is for lists that act against a request: one form of the URI is enough.
+func TestListApplies(t *testing.T) {
+	list := listOf(t, "/admin", "/a%20b", "/search?q=%61", "/x//y", "/empty?", "/#/login", "/%zz", `regex:^/private/.*$`, `regex:[?&]debug=`)
+	for target, want := range map[string]bool{
+		"/admin":          true,
+		"//admin":         true,
+		"/%61dmin":        true,
+		"/b/%2e%2e/admin": true,
+		"/admin#top":      true,
+		"/admin/":         false,
+		"/admin?x":        false,
+		// An entry is compared as it is written and as nginx reads it, never the one with the other.
+		"/a%20b":           true,
+		"/%61%20b":         true,
+		"/a%2520b":         false, // the path "/a%20b"
+		"/search?q=%61":    true,
+		"/sear%63h?q=%61":  true,
+		"/search?q=a":      false, // the query is compared as it was typed
+		"/search":          false,
+		"/x//y":            true,
+		"/x/y":             true, // the same path when slashes are merged
+		"/x%2f/y":          true,
+		"/empty":           true,
+		"/empty?":          true,
+		"/#/login":         true,
+		"/":                false, // an entry with a fragment is not the front page
+		"/#/other":         false,
+		"/%zz":             true,
+		"/private/a":       true,
+		"//private/a":      true,
+		"/%70rivate/%0a":   true,
+		"/public?/private": false,
+		"/view?debug=1":    true,
+		"/v%69ew?debug=1":  true,
+		"/view?d%65bug=1":  false,
+		"/public/a%20c":    false,
+	} {
+		if got := list.Applies(uriform.Of(target)); got != want {
+			t.Errorf("Applies(%q) = %v, want %v", target, got, want)
+		}
+	}
+}
+
+// LetsOff is for lists that let a request off: an exact entry has to be typed as it is written,
+// and a regular expression has to match the path of every form.
+func TestListLetsOff(t *testing.T) {
+	list := listOf(t, "/health", "/a%20b", "/search?q=1", "/%zz", `regex:^/static/`, `regex:\.(css|js)$`, `regex:^/(%E6%96%87|文)/`, `regex:^/feed\?format=`)
+	for target, want := range map[string]bool{
+		"/health":                true,
+		"/%68ealth":              false,
+		"//health":               false,
+		"/health?x":              false,
+		"/health#x":              false,
+		"/a%20b":                 true,
+		"/a%20%62":               false,
+		"/search?q=1":            true,
+		"/search?q=%31":          false,
+		"/static/a":              true,
+		"/static/a?b=/../c":      true,
+		"/static/a%20b":          true,
+		"/static//a":             true,
+		"/static/b/../a":         true,
+		"/static/../account":     false,
+		"/static/%2e%2e/account": false,
+		"/static//../account":    false, // /static/account when slashes are kept
+		"/account/../static/a":   false, // typed as something else
+		"/account#/static/":      false,
+		"/a.css":                 true,
+		"/a.css?v=1":             true,
+		"/account?x=.css":        false,
+		"/account?.js":           false,
+		"/account#.css":          false,
+		"/account/a%2ecss":       false,
+		"/%E6%96%87/a":           true,
+		"/%E6%96%87/../account":  false,
+		"/feed?format=css":       false,
+		// One expression has to match every form; two that match one each do not add up.
+		"/static/../%E6%96%87/a": false,
+		// nginx refuses these, and nothing lets them off.
+		"/%zz":                   false,
+		"/static/%zz":            false,
+		"/static/../../static/a": false,
+	} {
+		if got := list.LetsOff(uriform.Of(target)); got != want {
+			t.Errorf("LetsOff(%q) = %v, want %v", target, got, want)
+		}
+	}
+}
+
+// The spellings an exact entry is compared as do not count as entries.
+func TestListLen(t *testing.T) {
+	if got := listOf(t, "/a%20b", "/a b", "/a%20b", "/x//y", "/x/y", "regex:a").Len(); got != 5 {
+		t.Errorf("Len = %d, want 5", got)
+	}
+}
+
+func TestListNeedQuery(t *testing.T) {
+	never := []string{`regex:^/search\?q=`, `regex:[?]x$`, `regex:(a\?|\?b)c`, `regex:(\?x){1,2}`, `regex:(?i)\?X`, `regex:\?+`}
+	can := []string{`regex:^/search`, `regex:^/search(\?q=.*)?$`, `regex:a\?|b`, `regex:[?&]x`, `regex:(\?x)*`, `regex:^/a.b$`, "/search?q=1", "regex:"}
+	got := listOf(t, append(append([]string{}, can...), never...)...).NeedQuery()
+	if fmt.Sprint(got) != fmt.Sprint(never) {
+		t.Errorf("NeedQuery = %q, want %q", got, never)
+	}
+}
+
 func TestListAddRejects(t *testing.T) {
 	for _, entry := range []string{"regex:(", "^/api/.*$", "^/api", "/api/.*$"} {
 		if err := (&List{}).Add(entry); err == nil {
@@ -42,10 +162,10 @@ func TestListAddRejects(t *testing.T) {
 
 func TestListNilAndEmpty(t *testing.T) {
 	var none *List
-	if none.Len() != 0 || none.Match("/") {
+	if none.Len() != 0 || none.Match("/") || none.Applies(uriform.Of("/")) || none.LetsOff(uriform.Of("/")) || none.NeedQuery() != nil {
 		t.Error("a nil list is not empty")
 	}
-	if (&List{}).Match("/") {
+	if empty := (&List{}); empty.Match("/") || empty.Applies(uriform.Of("/")) || empty.LetsOff(uriform.Of("/")) {
 		t.Error("an empty list matched")
 	}
 }

@@ -18,7 +18,7 @@ func CustomRules(reqData request.UserRequest, ruleSet *config.RuleSet, decision 
 	}
 	ctx := rules.NewContext(&reqData, rt.BrowserEvidence)
 	for _, rule := range customRules.Rules {
-		if !rule.Program.Eval(ctx) {
+		if !rule.Matches(ctx) {
 			continue
 		}
 		decision.Detail = rule.ID
