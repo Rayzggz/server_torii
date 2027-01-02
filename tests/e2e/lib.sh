@@ -220,6 +220,7 @@ site_for() {
         *.e2e.test) printf wildcard ;;
         failures.test|unknown.test|non200.test|uri.test|expiry.test|non200expiry.test|uriexpiry.test|external.test)
             printf '%s' "${1%.test}" ;;
+        *.external.test) printf external ;;
     esac
 }
 # check NODE IP [MASK [URI [HOST [curl args]]]]: what the connector asks for every request.

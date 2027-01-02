@@ -48,10 +48,10 @@ so are the `connecting_*_headers` settings of `torii.yml`: the header names are 
 Copy `conf/` of the connector to `<nginx conf dir>/torii/` and follow its README. Two things to
 watch:
 
-- **The client address must be an IP address.** The connector sends `$remote_addr`, and Torii
-  answers 400 to anything else. If Nginx itself receives its clients over a Unix socket (behind
-  another proxy), `$remote_addr` is `unix:`: restore the real address with the `realip` module
-  first.
+- **The client address must be an IP address.** The connector sends `$remote_addr`, and for
+  anything else Torii gives no decision (it answers 500), so `torii_on_error` decides. If Nginx
+  itself receives its clients over a Unix socket (behind another proxy), `$remote_addr` is
+  `unix:`: restore the real address with the `realip` module first.
 - **A site that Nginx names must exist.** A `torii_site` that is not in `torii.yml` gets no
   decision, and `torii_on_error` decides (503 by default). 1.x fell back to the default site.
 
@@ -141,7 +141,9 @@ A list can also carry `action: challenge`, or no action when only custom rules r
 `enabled: false` the section must still be valid: lists, country rules, custom rules and the
 traffic analyzer use it to challenge the clients they single out.
 
-The link between Torii and the external provider did not change.
+The link between Torii and the external provider did not change. When the URI of a request is too
+long for the redirect to the provider (about 3 KB, escaped), the provider gets it without its query,
+or `/` when the path alone is too long, and sends the client back there.
 
 ### `http_flood`
 

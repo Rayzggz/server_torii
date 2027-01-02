@@ -1,6 +1,11 @@
 package server
 
 import (
+	"bufio"
+	"bytes"
+	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,6 +17,8 @@ import (
 	"server_torii/internal/feature"
 	"server_torii/internal/request"
 	"server_torii/internal/state"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -434,5 +441,183 @@ func TestPublicEndpointsFollowTheChallengeMode(t *testing.T) {
 				t.Fatalf("got %d %q, want served = %v", rec.Code, rec.Body.String(), tt.served)
 			}
 		})
+	}
+}
+
+// newExternalSite serves the site "shop", which hands every client to the external provider. The
+// requests get the HTTP server Torii runs with, so the headers it adds are there as well.
+func newExternalSite(t *testing.T, edit func(*config.RuleSet)) (f *externalFixture, addr string) {
+	t.Helper()
+	f = newExternalFixture(t)
+	writePage(t, f.cfg.ErrorPage, "403.html", "403|{{.ConnectIP}}")
+	rs := config.NewRuleSet()
+	rs.ID = "shop"
+	rs.Challenge = f.ruleSet.Challenge
+	if edit != nil {
+		edit(rs)
+	}
+	f.ruleSet = rs
+	configs := config.NewManager()
+	configs.Set(&config.SiteConfigSnapshot{SiteRules: map[string]*config.RuleSet{"shop": rs}, Pages: pagesFor(f.cfg)})
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := newHTTPServer("", NewServer(f.cfg, configs, &state.Runtime{}, nil), slog.New(slog.DiscardHandler))
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return f, ln.Addr().String()
+}
+
+// checkRaw sends one check and returns the response with the length of its header on the wire:
+// what nginx has to fit into its buffer.
+func checkRaw(t *testing.T, addr, host, uri string, closing bool) (*http.Response, int) {
+	t.Helper()
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	req := "GET " + v1CheckPath + " HTTP/1.1\r\nHost: torii\r\nTorii-Site: shop\r\nTorii-Client-IP: 203.0.113.10\r\n" +
+		"Torii-Host: " + host + "\r\nTorii-URI: " + uri + "\r\n"
+	if closing {
+		req += "Connection: close\r\n"
+	}
+	if _, err := conn.Write([]byte(req + "\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	var raw bytes.Buffer
+	resp, err := http.ReadResponse(bufio.NewReader(io.TeeReader(conn, &raw)), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	header, _, ok := strings.Cut(raw.String(), "\r\n\r\n")
+	if !ok {
+		t.Fatalf("no end of the header in %q", raw.String())
+	}
+	return resp, len(header) + len("\r\n\r\n")
+}
+
+// sentURI returns the URI the redirect names, after making sure that the provider can verify the
+// signature over the values it is given.
+func sentURI(t *testing.T, f *externalFixture, resp *http.Response) string {
+	t.Helper()
+	if got := resp.Header.Get(headerDecision); resp.StatusCode != http.StatusFound || got != "challenge" {
+		t.Fatalf("got %d decision %q, want a redirect", resp.StatusCode, got)
+	}
+	loc, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil {
+		t.Fatalf("Location is not a URL: %v", err)
+	}
+	q := loc.Query()
+	stamp, _, _ := strings.Cut(q.Get("session_id"), ":")
+	want := check.CalculateRedirectHMAC(q.Get("domain"), stamp, q.Get("original_uri"), f.ruleSet.Challenge.ExternalSecret)
+	if q.Get("hmac") != want {
+		t.Fatalf("the signature does not cover the URI that is sent, %q", q.Get("original_uri"))
+	}
+	return q.Get("original_uri")
+}
+
+// The header of a redirect that does not fit into the buffer of nginx is a 502 there, and the
+// visitor whose long URI or host caused it is let through with "torii_on_error pass".
+func TestExternalRedirectFitsTheBufferOfNginx(t *testing.T) {
+	const nginxBuffer = 4096 // proxy_buffer_size, when it is not set
+	for name, edit := range map[string]func(*config.RuleSet){
+		"every client challenged": nil,
+		// The reason is a header too, and the ID of a custom rule may be of any length.
+		"long reason": func(rs *config.RuleSet) {
+			rs.Lists = config.NewListSet(config.MustNewList(strings.Repeat("l", 32), config.ListIP, action.ActionChallenge, "203.0.113.10"))
+		},
+		"long redirect_url": func(rs *config.RuleSet) {
+			rs.Challenge.RedirectURL += "?tenant=" + strings.Repeat("t", 1000)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, addr := newExternalSite(t, edit)
+			// The characters that grow the most when they are escaped.
+			for _, host := range []string{"example.com", strings.Repeat(`"`, 253)} {
+				for _, size := range []int{1, 500, 900, 1000, 1100, 2000, 2500, 2900, 3000, 3100, 3200, 3300, 3400, 4000, 8000} {
+					for _, unit := range []string{"a", `"`} {
+						fill := strings.Repeat(unit, size)
+						for uri, allowed := range map[string][]string{
+							"/list?q=" + fill:     {"/list?q=" + fill, "/list"},
+							"/" + fill:            {"/" + fill, "/"},
+							"/" + fill + "?page=": {"/" + fill + "?page=", "/" + fill, "/"},
+							"/?q=" + fill:         {"/?q=" + fill, "/"},
+							// What nginx sends for a request line that names a host and no path.
+							"?q=" + fill: {"?q=" + fill, "/"},
+						} {
+							resp, length := checkRaw(t, addr, host, uri, size%1000 == 0)
+							if length > nginxBuffer {
+								t.Fatalf("host of %d, URI of %d bytes: a header of %d bytes", len(host), len(uri), length)
+							}
+							if got := sentURI(t, f, resp); !slices.Contains(allowed, got) {
+								t.Fatalf("sent URI %.40q… of %d bytes for %.40q… of %d", got, len(got), uri, len(uri))
+							}
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+// The query goes only when it has to: the longest URI that is sent whole leaves no more room in
+// the buffer than what is kept free on purpose, and the next longer one is sent without its query.
+func TestExternalRedirectDropsTheQueryAtTheLimit(t *testing.T) {
+	f, addr := newExternalSite(t, nil)
+	whole := func(n int) (bool, int) {
+		uri := "/list?q=" + strings.Repeat("a", n)
+		resp, length := checkRaw(t, addr, "example.com", uri, false)
+		got := sentURI(t, f, resp)
+		if got != uri && got != "/list" {
+			t.Fatalf("sent URI %.40q…", got)
+		}
+		return got == uri, length
+	}
+	longest := sort.Search(5000, func(n int) bool { ok, _ := whole(n); return !ok }) - 1
+	ok, length := whole(longest)
+	if !ok || length > maxResponseHeader || length < maxResponseHeader-addedResponseHeader {
+		t.Fatalf("longest query sent whole: %d bytes (%v), a header of %d", longest, ok, length)
+	}
+	if ok, _ := whole(longest + 1); ok {
+		t.Fatalf("a query of %d bytes is sent whole", longest+1)
+	}
+}
+
+// What the provider is sent for an ordinary request is part of its protocol.
+func TestExternalRedirectOfAnOrdinaryRequest(t *testing.T) {
+	_, addr := newExternalSite(t, nil)
+	resp, _ := checkRaw(t, addr, "example.com", "/a/b?x=1&y=%20#top", false)
+	_, session, _ := strings.Cut(resp.Header.Get("Set-Cookie"), "__torii_session_id=")
+	session, _, _ = strings.Cut(session, ";")
+	stamp, _, _ := strings.Cut(session, ":")
+	want := "https://mitigation.invalid/verify?domain=example.com&session_id=" + url.QueryEscape(session) +
+		"&original_uri=%2Fa%2Fb%3Fx%3D1%26y%3D%2520%23top&hmac=" +
+		check.CalculateRedirectHMAC("example.com", stamp, "/a/b?x=1&y=%20#top", "external-secret-0123456789")
+	if got := resp.Header.Get("Location"); session == "" || got != want {
+		t.Fatalf("Location = %q, want %q", got, want)
+	}
+}
+
+// A host longer than any name in the DNS belongs to no site. It would have to be sent to the
+// provider, so the request is refused instead, with a decision.
+func TestExternalRedirectRefusesAnImpossibleHost(t *testing.T) {
+	f, addr := newExternalSite(t, nil)
+	for _, size := range []int{254, 2000, 8000} {
+		resp, length := checkRaw(t, addr, strings.Repeat("h", size), "/", false)
+		if resp.StatusCode != http.StatusForbidden || resp.Header.Get(headerDecision) != "block" || resp.Header.Get(headerReason) != "Challenge" {
+			t.Fatalf("host of %d bytes: got %d decision %q reason %q", size, resp.StatusCode, resp.Header.Get(headerDecision), resp.Header.Get(headerReason))
+		}
+		if resp.Header.Get("Location") != "" || resp.Header.Get("Set-Cookie") != "" || length > 4096 {
+			t.Fatalf("host of %d bytes: a header of %d bytes, %v", size, length, resp.Header)
+		}
+	}
+	resp, _ := checkRaw(t, addr, strings.Repeat("h", 253), "/", false)
+	if got := sentURI(t, f, resp); got != "/" {
+		t.Fatalf("the longest host: sent URI %q", got)
 	}
 }

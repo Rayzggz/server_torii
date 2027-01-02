@@ -39,19 +39,31 @@ test_connector() {
     assert_eq "$HTTP_CODE" 500 'unknown site status'
     assert_eq "$(header Torii-Decision)" '' 'unknown site has no decision'
     request 1 /v1/check -H 'Torii-Site: default_site'
-    assert_eq "$HTTP_CODE" 400 'missing request headers'
-    assert_eq "$(header Torii-Decision)" '' 'bad request has no decision'
+    assert_eq "$HTTP_CODE" 500 'missing request headers'
+    assert_eq "$(header Torii-Decision)" '' 'a check without the request headers has no decision'
     # A client address that is not an IP address means the connector is set up wrongly: no
     # check judges the request, on the check endpoint and on the public ones alike.
     local bad
     for bad in invalid-ip unix: '203.0.113.120, 10.0.0.1'; do
         v1 1 /v1/check "$bad" /neutral -H 'Torii-Site: default_site'
-        assert_eq "$HTTP_CODE" 400 "client address <$bad>"
+        assert_eq "$HTTP_CODE" 500 "client address <$bad>"
         assert_eq "$(header Torii-Decision)" '' "client address <$bad> has no decision"
         assert_contains "$HTTP_BODY" 'Torii-Client-IP is not an IP address'
     done
     v1 1 /v1/public/health_check invalid-ip /torii/health_check -H 'Torii-Site: default_site'
-    assert_eq "$HTTP_CODE" 400 'public endpoint with an invalid client address'
+    assert_eq "$HTTP_CODE" 500 'public endpoint with an invalid client address'
+    # A 400 or 431 without a decision says that the request of the visitor cannot be read, and only
+    # that: the connector refuses such a request whatever its torii_on_error says.
+    for bad in $'X-A: \x01' $'X-A: a\x7fb'; do
+        v1 1 /v1/check 203.0.113.120 /neutral -H 'Torii-Site: default_site' -H "$bad"
+        assert_eq "$HTTP_CODE" 400 'control character in a header'
+        assert_eq "$(header Torii-Decision)" '' 'an unreadable request has no decision'
+    done
+    v1 1 /v1/check 203.0.113.120 /neutral -H 'Torii-Site: default_site' -H "X-A: $(printf '%080000d' 0)"
+    assert_eq "$HTTP_CODE" 431 'too many headers'
+    assert_eq "$(header Torii-Decision)" '' 'too many headers have no decision'
+    v1 1 /v1/check 203.0.113.120 /neutral -H 'Torii-Site: default_site' -H $'X-A: a\tb \xc3\xa9'
+    assert_eq "$(header Torii-Decision)" pass 'tab and UTF-8 in a header'
     # Browser-facing endpoints.
     v1 1 /v1/public/health_check 203.0.113.120 /torii/health_check
     assert_eq "$HTTP_CODE" 200 'public health check'

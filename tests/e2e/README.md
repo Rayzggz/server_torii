@@ -56,14 +56,14 @@ BASE_PORT=27000 KEEP_ARTIFACTS=1 bash tests/e2e/test.sh
 | Group | Assertions |
 | --- | --- |
 | `routing` | Node identities and health, site selection by ID and the default site, feature overrides |
-| `connector` | Connector protocol v1: pass/deny decisions with the page as the response, sites named by ID, feature overrides, error answers without a decision, public endpoints, and the same checks over the Unix socket |
+| `connector` | Connector protocol v1: pass/deny decisions with the page as the response, sites named by ID, feature overrides, error answers without a decision, the statuses of a request Torii cannot read, public endpoints, and the same checks over the Unix socket |
 | `access` | IPv4, IPv6 and IPv4-mapped allow/block/challenge lists, exact and `regex:` URL entries, other spellings of a listed path (`//`, `..`, escapes), the order of the lists and nonmatches |
 | `custom_rules` | Feature-bit gating, Referer/User-Agent/method/IP conditions, block/challenge/allow/log actions, skip HTTPFlood, other spellings of a path, disabled rules, list precedence |
 | `scanner` | Feature-bit gating, block/challenge/observe by group and by single rule, the rule in the reason, escaped URIs and headers, requests that only look like a probe, the hit limit with the block and its expiry, skip Scanner and the `torii.scanner` field in custom rules |
 | `country` | Pinned US/AU/GB database records, default and unknown policies, missing database, rule precedence |
 | `flood` | Speed and same-URI boundaries, client isolation, recovery, repeated-failure block and ten-node propagation/expiry, the decision lines in the events log of the site |
 | `captcha` | ALTCHA challenge and shell solution, clearance, list integration, tampering, malformed proof, session binding/expiry, challenge/clearance expiry, failure block |
-| `external` | A site in the external challenge mode: redirect signature, callback/clearance, invalid signatures/sessions, old timestamps, unsafe redirect, custom pages |
+| `external` | A site in the external challenge mode: redirect signature, URIs and hosts too long for the redirect, callback/clearance, invalid signatures/sessions, old timestamps, unsafe redirect, custom pages |
 | `syslog` | Request reports over UDP, unknown sites, malformed and legacy-format messages, report counters, below-threshold/healthy controls, non-200 IP blocks, canonicalized URI challenges and propagation/expiry |
 | `gossip` | Real-origin propagation, injected-message origin distinction, TTL, deduplication, signature/origin/ID/time validation, private IP, malformed/oversized input, IP/URI snapshots, a dropped UA rule and periodic anti-entropy |
 | `crawler` | Official Google range discovery plus forward/reverse DNS, real Googlebot acceptance, spoof rejection, disabled verification, ordinary traffic |
@@ -117,9 +117,9 @@ The groups are the ones above, with two differences. `nginx` takes the place of
 `connector`: the page and headers a client gets, POST and HEAD, the Unix socket, the client
 address with and without a trusted proxy, request targets that are not the path nginx serves,
 protocol headers sent by a client, `torii off`, `torii_features` and `torii_on_error` in the
-configuration, which endpoints of Torii a site exposes, request reports, and the access log
-variables. `gossip` is not run: its messages are exchanged by the nodes without nginx, and a
-site answers 403 for the gossip endpoint.
+configuration, requests Torii cannot read, which endpoints of Torii a site exposes, request
+reports, and the access log variables. `gossip` is not run: its messages are exchanged by the
+nodes without nginx, and a site answers 403 for the gossip endpoint.
 Propagation between nodes is still covered, by `flood`, `captcha` and `syslog`. The parts of
 `syslog` and `external` that send what nginx never sends (malformed reports, requests to a
 node's own port) are skipped. At the end the run fails if nginx exited or logged an alert.

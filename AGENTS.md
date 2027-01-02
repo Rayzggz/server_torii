@@ -86,9 +86,11 @@ tests/e2e/        Bash 端到端测试:lib.sh(工具)、scenarios/<组>.sh、fix
 1. `server.ServeHTTP` 按路径分发:`/v1/check`(检查)、`/v1/public/…`(浏览器直接访问的端点:CAPTCHA 提交、
    ALTCHA 出题、外部挑战回调、健康检查)、`<web_path>/gossip`、`<web_path>/health_check`。
 2. `v1Request`(`server/v1.go`)读连接器的固定请求头 `Torii-Site / Torii-Client-IP / Torii-URI / Torii-Host /
-   Torii-Method / Torii-Features`,**一次性**算好:解析地址(不是 IP 直接 400)、取配置快照、定位站点
-   (未知站点返回 500 且不带决策头)、客户端 key、国家、URI 的各个形式、功能开关位。回答里没有 `Torii-Decision` 表示"没做出决策",
-   由连接器的 `torii_on_error` 处理。
+   Torii-Method / Torii-Features`,**一次性**算好:解析地址(不是 IP 直接 500)、取配置快照、定位站点
+   (未知站点返回 500)、客户端 key、国家、URI 的各个形式、功能开关位。回答里没有 `Torii-Decision` 表示"没做出决策",
+   由连接器的 `torii_on_error` 处理。例外是不带决策头的 400 和 431:这是 net/http 读不懂访客的请求
+   (例如请求头里有控制字符)时自己回的,访客可以随意触发,所以连接器不管 `torii_on_error` 怎么设都拒绝。
+   因此检查端点的代码不能用 400/431 表示别的问题,连接器或配置的错误一律用 5xx。
 3. `runChecks`(`server/checker.go`)按 `feature.Pipeline()` 的顺序跑检查:
 
    `Lists → CustomRules → CountryRule → VerifyBot → BrowserIntegrity → ActionRule → Scanner → HTTPFlood → Challenge`
@@ -102,7 +104,9 @@ tests/e2e/        Bash 端到端测试:lib.sh(工具)、scenarios/<组>.sh、fix
      (如 `Lists:url_block`、`Scanner:secrets.env`);`decision.Note` 是只进日志的补充说明。
    - `decision.SkipMask` 由自定义规则的 `skip` 动作设置。
 4. 放行回 204 加 `Torii-Decision: pass`;否则 `serveVerdict` 回对应页面:block→403、rate_limit→429、
-   challenge→503 验证页(或 302 到外部服务商),并设置 `__torii_session_id`。
+   challenge→503 验证页(或 302 到外部服务商),并设置 `__torii_session_id`。响应头总长不能超过 Nginx 默认的
+   `proxy_buffer_size`(4096 字节),否则 Nginx 自己回 502,决策就丢了:由访客输入决定长度的内容放进响应头前要先限长
+   (见 `redirectToExternalMigration`)。
 5. **决策日志只有一处**:`runChecks` 末尾的 `logDecision`。检查本身不写"拦了谁",只在 observe/计数这类
    不产生决策的情况下用 `rt.Event` 记一行。
 
@@ -151,6 +155,7 @@ tests/e2e/        Bash 端到端测试:lib.sh(工具)、scenarios/<组>.sh、fix
 | 契约 | 位置 | 改动时 |
 | --- | --- | --- |
 | 连接器协议 v1:路径、`Torii-*` 请求头、`Torii-Decision`/`Torii-Reason`、verdict 的字面值 `pass/block/challenge/rate_limit` | `server/v1.go`、`action/action.go` | 必须同步改 ngx_torii(它只比较 `Torii-Decision` 是否为 `pass`,其余原样透传) |
+| 不带 `Torii-Decision` 的状态码:400/431 = 访客的请求读不懂(连接器一律拒绝),其余 = 没做出决策(按 `torii_on_error`) | `server/v1.go` 顶部注释;400/431 由 net/http 产生 | 必须同步改 ngx_torii;升级 Go 大版本时确认 net/http 仍回这两个状态(`TestV1UnreadableRequestIsRefusedByStatus`) |
 | 连接器附带的连接信息头 `Torii-Scheme/Proto/Header-Order/TLS/Connection-Requests` | `integrity/integrity.go`、`rules/context.go` | 同上;缺失时规则必须"不判定",未知不等于可疑 |
 | 请求报告(JSON 数据报,`v: 1`) | `analyzer/report.go` 顶部注释 | 加字段可以;改含义要升 `reportVersion` |
 | gossip 消息(`ProtocolVersion = 2`,HMAC-SHA512 签名) | `gossip/message.go` | 线上格式一变就升版本:不同版本的节点互相忽略 |

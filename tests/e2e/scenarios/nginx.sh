@@ -69,6 +69,15 @@ test_nginx() {
     check 1 "$ip" "$ZERO" /neutral nosite-deny.test
     assert_eq "$HTTP_CODE" 503 'unknown site, torii_on_error deny'
     assert_eq "$HTTP_DECISION" error 'refused unknown site decision'
+    # A request that Torii cannot read is refused also by a site that is served without Torii: the
+    # visitor would otherwise choose not to be checked.
+    local bad
+    expect challenge 1 "$ip" "$challenge" /neutral open.test
+    for bad in $'X-A: \x01' $'X-A: a\x7fb'; do
+        check 1 "$ip" "$challenge" /neutral open.test -H "$bad"
+        assert_eq "$HTTP_CODE" 400 'control character in a header, torii_on_error pass'
+        assert_eq "$HTTP_DECISION" error 'decision for an unreadable request'
+    done
 
     # Only the browser-facing endpoints of Torii are reachable through a site: the check
     # endpoint is an ordinary URI of the application, and peers do not talk through nginx.

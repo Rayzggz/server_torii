@@ -14,6 +14,24 @@ test_external() {
     assert_contains "$(header Set-Cookie)" 'HttpOnly'
     sig=$(hmac "$host:${session%%:*}:/return" "$EXTERNAL_SECRET")
     assert_contains "$location" "&hmac=$sig"
+    # The visitor chooses the length of the URI, and nginx accepts 4096 bytes of response header. A
+    # URI that does not fit loses its query, or is replaced by "/"; the signature covers what is sent.
+    local long sent session_id
+    long=$(printf '%05000d' 0)
+    for uri in "/return?x=$long" "/$long" "/$long?x=1"; do
+        sent=/; [[ "$uri" != /return* ]] || sent=/return
+        expect redirect 1 203.0.113.140 "$on" "$uri" "$host"
+        ASSERTIONS=$((ASSERTIONS + 1))
+        (( $(sed '/^\r*$/q' "$RESPONSE.headers" | wc -c) <= 4096 )) || fail "a response header of more than 4096 bytes for a URI of ${#uri}"
+        location=$(header Location)
+        session_id=${location#*&session_id=}; session_id=${session_id%%&*}
+        sig=$(hmac "$host:${session_id%%%3A*}:$sent" "$EXTERNAL_SECRET")
+        assert_contains "$location" "&original_uri=%2F${sent#/}&hmac=$sig" "a URI of ${#uri} bytes"
+    done
+    # No name in the DNS is this long: nothing is sent to the provider, but it is a decision.
+    expect block 1 203.0.113.140 "$on" /return "$(printf '%0300d' 0).$host"
+    assert_eq "$HTTP_REASON" Challenge 'reason for a host that is too long'
+    uri='/return?x=1'
     stamp=$(date +%s)
     sig=$(hmac "$session$stamp$uri" "$EXTERNAL_SECRET")
     public 1 /torii/external_migration 203.0.113.140 "$host" -G -b "$jar" -c "$jar" \

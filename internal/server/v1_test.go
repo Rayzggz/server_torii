@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"net"
@@ -195,7 +196,9 @@ func TestV1SitesAreIsolated(t *testing.T) {
 	}
 }
 
-// Without a Torii-Decision header the connector knows Torii reached no decision.
+// Without a Torii-Decision header the connector knows Torii reached no decision. None of these is
+// the doing of the visitor, so none is a 400: the connector refuses the request for that one,
+// whatever its torii_on_error says.
 func TestV1NoDecisionOnErrors(t *testing.T) {
 	s := newV1Server(t)
 	for name, tt := range map[string]struct {
@@ -203,10 +206,10 @@ func TestV1NoDecisionOnErrors(t *testing.T) {
 		want    int
 	}{
 		"unknown site": {map[string]string{headerSite: "nope", headerClientIP: "203.0.113.5", headerURI: "/"}, http.StatusInternalServerError},
-		"missing ip":   {map[string]string{headerSite: "shop", headerURI: "/"}, http.StatusBadRequest},
-		"invalid ip":   {map[string]string{headerSite: "shop", headerClientIP: "unix:", headerURI: "/"}, http.StatusBadRequest},
-		"two ips":      {map[string]string{headerSite: "shop", headerClientIP: "203.0.113.5, 10.0.0.1", headerURI: "/"}, http.StatusBadRequest},
-		"missing uri":  {map[string]string{headerSite: "shop", headerClientIP: "203.0.113.5"}, http.StatusBadRequest},
+		"missing ip":   {map[string]string{headerSite: "shop", headerURI: "/"}, http.StatusInternalServerError},
+		"invalid ip":   {map[string]string{headerSite: "shop", headerClientIP: "unix:", headerURI: "/"}, http.StatusInternalServerError},
+		"two ips":      {map[string]string{headerSite: "shop", headerClientIP: "203.0.113.5, 10.0.0.1", headerURI: "/"}, http.StatusInternalServerError},
+		"missing uri":  {map[string]string{headerSite: "shop", headerClientIP: "203.0.113.5"}, http.StatusInternalServerError},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := v1Get(s, v1CheckPath, tt.headers)
@@ -367,5 +370,58 @@ func TestRunServesTCPAndUnix(t *testing.T) {
 	}
 	if _, err := os.Lstat(sock); !os.IsNotExist(err) {
 		t.Errorf("socket file still present after shutdown: %v", err)
+	}
+}
+
+// A visitor can send headers that the HTTP server of Torii refuses before any handler runs. The
+// connector tells these answers from a failure of Torii by their status alone, so what net/http
+// answers is part of the protocol.
+func TestV1UnreadableRequestIsRefusedByStatus(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newV1Server(t)
+	srv := newHTTPServer("", s, s.rt.Log())
+	go func() { _ = srv.Serve(ln) }()
+	defer func() { _ = srv.Close() }()
+
+	for name, tt := range map[string]struct {
+		header string
+		want   int
+	}{
+		"ordinary header":            {"X-A: 1", http.StatusNoContent},
+		"tab and bytes above 0x7f":   {"X-A: a\tb \x80\xff", http.StatusNoContent},
+		"control character":          {"X-A: \x01", http.StatusBadRequest},
+		"DEL":                        {"X-A: a\x7f", http.StatusBadRequest},
+		"invalid name":               {"X(A: 1", http.StatusBadRequest},
+		"headers over the limit":     {"X-A: " + strings.Repeat("a", httpMaxHeaderBytes+8192), http.StatusRequestHeaderFieldsTooLarge},
+		"control character in a URI": {headerURI + ": /\x01", http.StatusBadRequest},
+	} {
+		t.Run(name, func(t *testing.T) {
+			conn, err := net.Dial("tcp", ln.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conn.Close() }()
+			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+			_, err = conn.Write([]byte("GET " + v1CheckPath + " HTTP/1.1\r\nHost: torii\r\nTorii-Site: shop\r\n" +
+				"Torii-Client-IP: 203.0.113.5\r\n" + tt.header + "\r\nTorii-URI: /ok\r\n\r\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			wantDecision := ""
+			if tt.want == http.StatusNoContent {
+				wantDecision = "pass"
+			}
+			if got := resp.Header.Get(headerDecision); resp.StatusCode != tt.want || got != wantDecision {
+				t.Fatalf("got %d decision %q, want %d and %q", resp.StatusCode, got, tt.want, wantDecision)
+			}
+		})
 	}
 }

@@ -83,7 +83,7 @@ challenge:
   # hcaptcha_secret: "" # the secret of the hCaptcha account; required by the hcaptcha mode
   altcha_hmac_secret: "0378b0f84c4310279918d71a5647ba5d"
   altcha_cost: 50000
-  # redirect_url: "https://example.com/migration" # where the external mode sends the client
+  # redirect_url: "https://example.com/migration" # where the external mode sends the client; a URI over about 3 KB is handed over without its query
   # external_secret: "" # the key shared with that provider, at least 16 characters; required by the external mode
   failure_limit: # a client challenged more often than this without passing is blocked
     - "300/5m"

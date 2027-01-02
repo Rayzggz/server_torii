@@ -17,12 +17,13 @@ NGINX_BIN=''
 # Site IDs that have a server block of their own; the server name is site_host of the ID.
 NGINX_SITES=(default_site exact wildcard failures unknown non200 uri expiry non200expiry uriexpiry external)
 
-# site_host SITE: the server name of the site, the reverse of site_for in lib.sh.
+# site_host SITE: the server names of the site, the reverse of site_for in lib.sh.
 site_host() {
     case "$1" in
         default_site) printf default_site ;;
         exact) printf exact.e2e.test ;;
         wildcard) printf '*.e2e.test' ;;
+        external) printf 'external.test *.external.test' ;;
         *) printf '%s.test' "$1" ;;
     esac
 }
@@ -153,6 +154,9 @@ EOF
                 printf 'server {\n    listen 127.0.0.1:%s;\n    server_name %s;\n    torii_site %s;\n    include torii/site_%s.conf;\n}\n' \
                     "$((NGINX_BASE_PORT+i))" "$(site_host "$site")" "$site" "$i"
             done
+            # A site that is served also when Torii gives no decision.
+            printf 'server {\n    listen 127.0.0.1:%s;\n    server_name open.test;\n    torii_site default_site;\n    torii_on_error pass;\n    include torii/site_%s.conf;\n}\n' \
+                "$((NGINX_BASE_PORT+i))" "$i"
             # Sites Torii does not know: served anyway on the first, refused on the second.
             printf 'server {\n    listen 127.0.0.1:%s;\n    server_name nosite.test;\n    torii_site nonexistent;\n    torii_on_error pass;\n    include torii/site_%s.conf;\n}\n' \
                 "$((NGINX_BASE_PORT+i))" "$i"

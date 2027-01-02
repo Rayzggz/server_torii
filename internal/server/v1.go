@@ -19,8 +19,14 @@ import (
 //   - "pass": let the request through. The response has no body.
 //   - any other value: do not let it through; send this response (status, headers, body) to
 //     the visitor instead. The value names the verdict, see action.Verdict.
-//   - header absent: Torii did not reach a decision (bad request, unknown site, not ready). The
-//     connector applies its own failure policy.
+//   - header absent: Torii did not reach a decision (connector set up wrongly, unknown site, not
+//     ready). The connector applies its own failure policy, which may be to let the request through.
+//
+// A 400 or 431 without the header is the exception: the connector refuses the request whatever its
+// policy is. net/http gives these answers, before any handler runs, to a request it cannot read,
+// such as one with a control character in a header. The visitor can cause them at will, so they
+// must not open the site. A handler must therefore never answer a check with one of them for a
+// problem that is not in the request of the visitor.
 //
 // Requests for Torii's own browser-facing endpoints (CAPTCHA submission and the like) are proxied
 // to v1PublicPrefix with the same request headers.
@@ -93,14 +99,16 @@ func (s *Server) v1Request(w http.ResponseWriter, r *http.Request) (request.User
 	if reqData.Method == "" {
 		reqData.Method = r.Method
 	}
+	// A connector always knows the address of its client and the URI of the request. When one is
+	// missing, or the address is not an IP address, the connector is set up wrongly, and no check
+	// could be trusted to judge the request. Like an unknown site that is a 500: a 400 would say
+	// that it is the doing of the visitor, see v1CheckPath.
 	if reqData.RemoteIP == "" || reqData.Uri == "" {
-		http.Error(w, "400 - "+headerClientIP+" and "+headerURI+" are required", http.StatusBadRequest)
+		http.Error(w, "500 - "+headerClientIP+" and "+headerURI+" are required", http.StatusInternalServerError)
 		return reqData, nil, nil, false
 	}
-	// A connector always knows the address of its client; one that is not an IP address means
-	// the connector is set up wrongly, and no check could be trusted to judge the request.
 	if !reqData.Addr.IsValid() {
-		http.Error(w, "400 - "+headerClientIP+" is not an IP address", http.StatusBadRequest)
+		http.Error(w, "500 - "+headerClientIP+" is not an IP address", http.StatusInternalServerError)
 		return reqData, nil, nil, false
 	}
 

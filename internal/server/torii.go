@@ -339,7 +339,36 @@ func (s *Server) serveVerdict(w http.ResponseWriter, reqData request.UserRequest
 	}
 }
 
+const (
+	// maxResponseHeader is how long the header of a response to the connector may be: nginx reads
+	// it into a buffer of proxy_buffer_size, a memory page when it is not set. For a longer one
+	// nginx answers 502 by itself and counts a failure of this server, and the connector is left
+	// without a decision.
+	maxResponseHeader = 4096
+	// addedResponseHeader is the part of it kept free for what net/http writes besides the headers
+	// of the handler: the status line, Date, Content-Type, Content-Length, Connection and the empty
+	// line, 138 bytes for a redirect.
+	addedResponseHeader = 256
+)
+
+// locationRoom returns how long the Location added to these response headers may be.
+func locationRoom(header http.Header) int {
+	room := maxResponseHeader - addedResponseHeader - len("Location: \r\n")
+	for name, values := range header {
+		for _, value := range values {
+			room -= len(name) + len(": \r\n") + len(value)
+		}
+	}
+	return room
+}
+
 // redirectToExternalMigration sends the visitor to the external provider with a signed session.
+//
+// The provider gets the URI of the request, to send the visitor back to. The visitor chooses its
+// length, so one that does not fit into the response header is sent without its query, and as "/"
+// when the path alone is too long: the visitor then comes back to another page, but is challenged
+// like everyone else. The host is the other part the visitor chooses; the Challenge check refuses
+// one that is too long.
 func (s *Server) redirectToExternalMigration(w http.ResponseWriter, reqData request.UserRequest, ruleSet *config.RuleSet) {
 	sessionID := string(check.GenSessionID(reqData, *ruleSet))
 	setToriiCookie(w, "__torii_session_id", sessionID, http.SameSiteLaxMode)
@@ -351,9 +380,22 @@ func (s *Server) redirectToExternalMigration(w http.ResponseWriter, reqData requ
 		http.Error(w, "500 - Internal Server Error", http.StatusInternalServerError)
 		return
 	}
-	hmacValue := check.CalculateRedirectHMAC(reqData.Host, timestamp, reqData.Uri, ruleSet.Challenge.ExternalSecret)
+	room := locationRoom(w.Header())
+	var location string
+	for _, uri := range []string{reqData.Uri, uriPath(reqData.Uri), "/"} {
+		// "?a=1" is the URI of a request line that names a host and no path.
+		if uri == "" {
+			continue
+		}
+		// The signature covers the URI that is sent: the provider knows no other.
+		hmacValue := check.CalculateRedirectHMAC(reqData.Host, timestamp, uri, ruleSet.Challenge.ExternalSecret)
+		location = externalRedirectLocation(ruleSet.Challenge.RedirectURL, reqData.Host, sessionID, uri, hmacValue)
+		if len(location) <= room {
+			break
+		}
+	}
 
-	w.Header().Set("Location", externalRedirectLocation(ruleSet.Challenge.RedirectURL, reqData.Host, sessionID, reqData.Uri, hmacValue))
+	w.Header().Set("Location", location)
 	w.WriteHeader(http.StatusFound)
 	_, _ = w.Write([]byte("OK"))
 }

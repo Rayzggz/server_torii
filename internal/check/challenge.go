@@ -7,6 +7,9 @@ import (
 	"server_torii/internal/state"
 )
 
+// maxHostLength is the length of the longest name the DNS can hold, as it is written.
+const maxHostLength = 253
+
 // Challenge is the last step of the pipeline and the only place a client is challenged. It runs
 // for every request when the site challenges all traffic, and for the requests an earlier check
 // marked with Decision.RequireChallenge. A client that holds a clearance passes; any other gets
@@ -37,6 +40,14 @@ func Challenge(reqData request.UserRequest, ruleSet *config.RuleSet, decision *a
 	}
 	if failureCounter != nil {
 		failureCounter.Add(ipKey, 1)
+	}
+	// The redirect to the external provider carries the host, which the client chooses. A host that
+	// no DNS name can have is not one of the site, and with enough of it the redirect would not fit
+	// into what nginx reads of a response header, so the client is refused instead.
+	if !rule.ShowsCaptcha() && len(reqData.Host) > maxHostLength {
+		decision.Note = "host is longer than any DNS name"
+		decision.SetVerdict(action.Done, action.VerdictBlock)
+		return
 	}
 	// What an earlier check noted about why it asked for the challenge stays.
 	if decision.Note == "" {

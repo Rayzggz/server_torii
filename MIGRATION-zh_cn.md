@@ -38,7 +38,7 @@ server_torii -check-config -config /www/server_torii/config
 
 把连接器的 `conf/` 复制到 `<nginx 配置目录>/torii/`,按它的 README 配置。有两点要注意:
 
-- **客户端地址必须是 IP 地址。** 连接器发送的是 `$remote_addr`,不是 IP 地址时 Torii 返回 400。如果 Nginx 自己是通过 Unix socket 接收客户端连接的(前面还有一层代理),`$remote_addr` 会是 `unix:`,需要先用 `realip` 模块还原真实地址。
+- **客户端地址必须是 IP 地址。** 连接器发送的是 `$remote_addr`,不是 IP 地址时 Torii 不给出决策(返回 500),由 `torii_on_error` 决定。如果 Nginx 自己是通过 Unix socket 接收客户端连接的(前面还有一层代理),`$remote_addr` 会是 `unix:`,需要先用 `realip` 模块还原真实地址。
 - **Nginx 指定的站点必须存在。** `torii_site` 写了 `torii.yml` 里没有的 ID 时,Torii 不给出决策,由 `torii_on_error` 决定(默认返回 503)。1.x 会回退到默认站点。
 
 ## 3. `torii.yml`
@@ -114,7 +114,7 @@ lists:
 
 `enabled: true` 会挑战所有客户端,和原来的 `CAPTCHA.enabled: true` 一样。`enabled: false` 时这一段仍然必须合法:列表、国家规则、自定义规则和流量分析器要用它来挑战被它们选中的客户端。
 
-Torii 与外部服务商之间的对接方式没有变。
+Torii 与外部服务商之间的对接方式没有变。请求的 URI 太长(转义后约 3 KB 以上)放不进跳转地址时,交给服务商的是去掉查询串的 URI,路径本身也太长时是 `/`,客户端验证后就回到那里。
 
 ### `http_flood`
 
