@@ -42,7 +42,6 @@ anthropic-claude-agent sail https://claude.com/.well-known/sail Claude-Agent
 perplexity-perplexitybot json https://www.perplexity.ai/perplexitybot.json
 perplexity-user json https://www.perplexity.ai/perplexity-user.json
 google-agents json https://developers.google.com/static/crawling/ipranges/user-triggered-agents.json
-google-fetchers json https://developers.google.com/static/crawling/ipranges/user-triggered-fetchers-google.json
 amazon-amazonbot page https://developer.amazon.com/amazonbot/ip-addresses/
 amazon-searchbot page https://developer.amazon.com/amazonbot/searchbot-ip-addresses/
 amazon-user page https://developer.amazon.com/amazonbot/live-ip-addresses/
@@ -56,8 +55,12 @@ duckduckgo-duckassistbot json https://duckduckgo.com/duckassistbot.json
 EOF
 }
 # anthropic-bots is one list for ClaudeBot, Claude-SearchBot and Claude-User.
-# google-fetchers is not user-triggered-fetchers.json: that one is for fetches by the customers
-# of Google Cloud.
+# Two lists of Google are left out on purpose, and Google-GeminiNotebook has no list for it.
+# user-triggered-fetchers-google.json has the addresses of Google-GeminiNotebook, but also those of
+# other services, such as the website translation proxy (*.translate.goog). That proxy fetches a page
+# with the User-Agent of its visitor, so an address in the list does not confirm the crawler: anyone
+# can send its name from there. user-triggered-fetchers.json is for fetches by the customers of
+# Google Cloud.
 
 # The readers below print what a list says in one form: "created" and a tab and when the operator
 # says it made the list, as it writes it, or nothing when it does not say; then the networks as

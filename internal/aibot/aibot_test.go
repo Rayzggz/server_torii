@@ -111,7 +111,7 @@ func TestVerify(t *testing.T) {
 				}
 			}
 			if len(b.lists) == 0 {
-				// No address verifies a crawler whose operator publishes none, not even another crawler's.
+				// No address verifies a crawler without a list, not even another crawler's.
 				if addr := addresses(t, "anthropic-bots")[0]; b.Verify(addr) {
 					t.Errorf("verified from %v", addr)
 				}
@@ -138,6 +138,24 @@ func TestVerifyOwnListOnly(t *testing.T) {
 	for _, addr := range addresses(t, "openai-chatgpt-user") {
 		if !ranges["openai-gptbot"].Contains(addr) && gptbot.Verify(addr) {
 			t.Fatalf("GPTBot verified from %v, an address of ChatGPT-User", addr)
+		}
+	}
+}
+
+// No crawler is verified from an address of Google's website translation proxy. The proxy fetches
+// a page with the User-Agent of the visitor who asked for the translation, to which it only adds
+// ",gzip(gfe)", so anyone can send the name of a crawler from there. 66.249.84.194 is
+// google-proxy-66-249-84-194.google.com; the request below came from it.
+func TestVerifyNotFromTranslationProxy(t *testing.T) {
+	proxy := netip.MustParseAddr("66.249.84.194")
+	const ua = "Mozilla/5.0 (compatible; Google-GeminiNotebook),gzip(gfe)"
+	// The name is still known: verify_bot.block and custom rules go by it.
+	if b := Identify(ua); b == nil || b.Token != "Google-GeminiNotebook" {
+		t.Errorf("Identify(%q) = %v, want Google-GeminiNotebook", ua, b)
+	}
+	for _, b := range bots {
+		if b.Verify(proxy) {
+			t.Errorf("%s verified from %v", b.Token, proxy)
 		}
 	}
 }

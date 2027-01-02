@@ -164,6 +164,9 @@ var fakeCrawlers = []struct {
 }{
 	{"Googlebot from Google Public DNS (dns.google)", "8.8.8.8", liveCrawlers[0].ua},
 	{"Googlebot from a Google frontend (1e100.net)", "142.250.80.46", liveCrawlers[0].ua},
+	// Google's website translation proxy, which sends the User-Agent of its visitor: its reverse
+	// DNS (google-proxy-*.google.com) resolves back to it.
+	{"Googlebot from Google's website translation proxy", "66.249.84.194", liveCrawlers[0].ua + ",gzip(gfe)"},
 	{"Googlebot from Cloudflare DNS", "1.1.1.1", liveCrawlers[0].ua},
 	{"Googlebot from Quad9 DNS", "9.9.9.9", liveCrawlers[0].ua},
 	{"Googlebot from an address without reverse DNS", "192.0.2.1", liveCrawlers[0].ua},

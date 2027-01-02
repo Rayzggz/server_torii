@@ -193,6 +193,9 @@ torii.yml 的新项同理:`config/model.go`(带 `validate` 标签)、`config/def
   版本门槛(`currentChromium` 等)宁可保守:只判断"确定这个版本的浏览器一定会发"的东西。
 - aibot:在 `bots` 里登记(训练类排在前面);有公开地址表的,在 `scripts/update-aibot-ranges.sh` 的 `sources`
   里加一行并运行脚本生成 `ranges/<name>.txt`。`ranges/*.txt` 是脚本生成的,不要手改。
+  地址表必须是这个爬虫自己的才算数(几个各有固定 UA 的爬虫共用一张可以,如 `anthropic-bots`):运营方把它和
+  其他服务混在一张表里公布时,按没有地址表登记。那些服务里可能有代理,会带着使用者自己的 User-Agent 来访问
+  (如 Google 的网站翻译),任何人都能借它冒充该爬虫,跳过后面的全部检查。
 
 ### 自定义规则表达式
 

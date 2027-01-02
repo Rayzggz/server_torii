@@ -52,20 +52,27 @@ func (f *fakeResolver) LookupIPAddr(_ context.Context, host string) ([]net.IPAdd
 	return out, nil
 }
 
-var googleDomains = []string{"googlebot.com", "google.com"}
+var googleDomains = []string{"googlebot.com"}
 
+// googleResolver answers as Google's DNS does, and as that of clients that claim to be Google.
 func googleResolver() *fakeResolver {
 	return &fakeResolver{
 		ptr: map[string][]string{
 			"66.249.66.1":          {"crawl-66-249-66-1.googlebot.com."},
+			"35.247.243.240":       {"geo-crawl-35-247-243-240.geo.googlebot.com."},
+			"66.249.84.194":        {"google-proxy-66-249-84-194.google.com."},      // a user-triggered fetcher
+			"66.249.90.77":         {"rate-limited-proxy-66-249-90-77.google.com."}, // a special-case crawler
 			"203.0.113.9":          {"crawl.googlebot.com.attacker.example."},
 			"203.0.113.7":          {"fake.googlebot.com."}, // PTR claims Google, forward does not agree
 			"2001:4860:4801:10::1": {"crawl-2001-4860-4801-10--1.googlebot.com."},
 		},
 		forward: map[string][]string{
-			"crawl-66-249-66-1.googlebot.com.":          {"66.249.66.1"},
-			"fake.googlebot.com.":                       {"198.51.100.1"},
-			"crawl-2001-4860-4801-10--1.googlebot.com.": {"2001:4860:4801:0010:0000:0000:0000:0001"},
+			"crawl-66-249-66-1.googlebot.com.":            {"66.249.66.1"},
+			"geo-crawl-35-247-243-240.geo.googlebot.com.": {"35.247.243.240"},
+			"google-proxy-66-249-84-194.google.com.":      {"66.249.84.194"},
+			"rate-limited-proxy-66-249-90-77.google.com.": {"66.249.90.77"},
+			"fake.googlebot.com.":                         {"198.51.100.1"},
+			"crawl-2001-4860-4801-10--1.googlebot.com.":   {"2001:4860:4801:0010:0000:0000:0000:0001"},
 		},
 	}
 }

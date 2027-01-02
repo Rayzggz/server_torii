@@ -84,6 +84,43 @@ func TestVerifyBotBlocksSpoofedCrawlers(t *testing.T) {
 	}
 }
 
+// Googlebot is confirmed by the hosts Google names for its common crawlers, not by every host of
+// Google: a google-proxy-* host sends the User-Agent of whoever uses it.
+func TestVerifyBotGooglebot(t *testing.T) {
+	const googlebot = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+	tests := []struct {
+		name, ip, ua string
+		pass         bool
+	}{
+		{"crawl-*.googlebot.com", "66.249.66.1", googlebot, true},
+		{"geo-crawl-*.geo.googlebot.com", "35.247.243.240", googlebot, true},
+		// Forward DNS agrees with these two, but Googlebot does not crawl from them.
+		{"google-proxy-*.google.com", "66.249.84.194", googlebot + ",gzip(gfe)", false},
+		{"rate-limited-proxy-*.google.com", "66.249.90.77", googlebot, false},
+		{"spoofed domain suffix", "203.0.113.9", googlebot, false},
+		{"copied name", "203.0.113.7", googlebot, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			marker := &recordingMarker{}
+			reqData := request.UserRequest{RemoteIP: tt.ip, UserAgent: tt.ua, FeatureControl: feature.VerifyBot.ControlMask()}
+			decision := action.NewDecision()
+			VerifyBot(reqData, allBotsRuleSet(), decision, &state.Runtime{TrafficMarker: marker, Crawlers: newBotVerifier(googleResolver())})
+
+			want, wantNeutral := action.VerdictBlock, []string(nil)
+			if tt.pass {
+				want, wantNeutral = action.VerdictAllow, []string{tt.ip}
+			}
+			if decision.State != action.Done || decision.Verdict != want {
+				t.Fatalf("decision = (%v, %v), want (Done, %v)", decision.State, decision.Verdict, want)
+			}
+			if !slices.Equal(marker.neutral, wantNeutral) {
+				t.Fatalf("marked neutral: %v, want %v", marker.neutral, wantNeutral)
+			}
+		})
+	}
+}
+
 // petalNaverResolver answers as the DNS of Petal Search and Naver does: the PTR record of a
 // crawler address is under the operator's domain and resolves back to the address.
 func petalNaverResolver() *fakeResolver {
@@ -164,9 +201,11 @@ func TestHostInDomain(t *testing.T) {
 		{"crawl-66-249-66-1.googlebot.com", "googlebot.com", true},
 		{"CRAWL-66-249-66-1.GOOGLEBOT.COM.", "googlebot.com", true},
 		{"googlebot.com", "googlebot.com", true},
-		{"rate-limited-proxy-66-249-90-1.google.com.", "google.com", true},
+		{"geo-crawl-35-247-243-240.geo.googlebot.com.", "googlebot.com", true},
 		{"msnbot-157-55-39-1.search.msn.com.", "search.msn.com", true},
 		{"17-58-98-1.applebot.apple.com.", "apple.com", true},
+		// A host of the same company outside the crawler domain.
+		{"google-proxy-66-249-84-194.google.com.", "googlebot.com", false},
 		// Attacker-controlled reverse DNS that only contains the crawler domain.
 		{"crawl.googlebot.com.attacker.example.", "googlebot.com", false},
 		{"googlebot.com.attacker.example", "googlebot.com", false},
@@ -197,8 +236,10 @@ func TestVerifyBotWithoutAVerifierDoesNothing(t *testing.T) {
 
 // An AI crawler of a kind the site verifies is let through from an address its operator publishes
 // for it. Any other claim is left to the checks that follow rather than blocked: the lists ship
-// with Torii and age, and some operators publish none. 216.73.216.10 is in a network Anthropic
-// publishes for ClaudeBot, Claude-SearchBot and Claude-User.
+// with Torii and age, and some crawlers have none. 216.73.216.10 is in a network Anthropic
+// publishes for ClaudeBot, Claude-SearchBot and Claude-User. 66.249.84.194 is Google's website
+// translation proxy, which sends the User-Agent of its visitor: Google publishes the address among
+// those of Google-GeminiNotebook, and it must not confirm the name.
 func TestVerifyBotAICrawlers(t *testing.T) {
 	const (
 		anthropic       = "216.73.216.10"
@@ -206,6 +247,7 @@ func TestVerifyBotAICrawlers(t *testing.T) {
 		claudeSearchBot = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-SearchBot/1.0; +claudebot@anthropic.com)"
 		claudeUser      = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +Claude-User@anthropic.com)"
 		metaWebIndexer  = "meta-webindexer/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)"
+		geminiNotebook  = "Mozilla/5.0 (compatible; Google-GeminiNotebook),gzip(gfe)"
 	)
 	searchOnly := &config.RuleSet{VerifyBotRule: &config.VerifyBotRule{Enabled: true, Bots: map[string]bool{"ai_search": true}}}
 	tests := []struct {
@@ -219,6 +261,7 @@ func TestVerifyBotAICrawlers(t *testing.T) {
 		{"address not published", claudeSearchBot, "192.0.2.1", allBotsRuleSet(), false},
 		{"kind not verified", claudeBot, anthropic, searchOnly, false},
 		{"operator publishes no addresses", metaWebIndexer, anthropic, allBotsRuleSet(), false},
+		{"name sent through a proxy of the operator", geminiNotebook, "66.249.84.194", allBotsRuleSet(), false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -253,6 +296,7 @@ func TestVerifyBotBlocksAICrawlers(t *testing.T) {
 		claudeSearchBot = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-SearchBot/1.0; +claudebot@anthropic.com)"
 		chatGPTUser     = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot"
 		metaAgent       = "meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)"
+		geminiNotebook  = "Mozilla/5.0 (compatible; Google-GeminiNotebook)"
 		chrome          = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
 	)
 	set := func(names ...string) map[string]bool {
@@ -289,6 +333,7 @@ func TestVerifyBotBlocksAICrawlers(t *testing.T) {
 		{"operator, user fetcher", chatGPTUser, elsewhere, nil, set("openai"), blocked, "ChatGPT-User: blocked by verify_bot.block"},
 		{"other operator", claudeBot, anthropic, set("ai_training"), set("openai"), verified, ""},
 		{"kind of an operator", claudeSearchBot, anthropic, set("ai_search"), set("anthropic/ai_search"), blocked, "Claude-SearchBot: blocked by verify_bot.block"},
+		{"kind of google, crawler without a list", geminiNotebook, elsewhere, set("google"), set("google/ai_user"), blocked, "Google-GeminiNotebook: blocked by verify_bot.block"},
 		{"other kind of the operator", claudeBot, anthropic, set("ai_training"), set("anthropic/ai_search"), verified, ""},
 		{"kind of another operator", claudeSearchBot, anthropic, set("ai_search"), set("openai/ai_search"), verified, ""},
 		{"kind of another operator, kind not in bots", claudeSearchBot, anthropic, nil, set("openai/ai_search"), passed, ""},

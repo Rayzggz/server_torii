@@ -20,8 +20,12 @@ func VerifyBot(reqData request.UserRequest, ruleSet *config.RuleSet, decision *a
 	var exptractRDNS []string
 	switch {
 	case strings.Contains(ua, "googlebot") && ruleSet.VerifyBotRule.Verifies("google"):
+		// Googlebot crawls from crawl-*.googlebot.com and geo-crawl-*.geo.googlebot.com.
 		// Not googleusercontent.com: every Google Cloud VM reverse-resolves there.
-		bot, exptractRDNS = "google", []string{"googlebot.com", "google.com"}
+		// Not google.com: google-proxy-*.google.com are fetchers that users trigger, among them the
+		// website translation proxy, which sends the User-Agent of its visitor, and
+		// rate-limited-proxy-*.google.com are crawlers such as AdsBot, which do not name Googlebot.
+		bot, exptractRDNS = "google", []string{"googlebot.com"}
 	case strings.Contains(ua, "bingbot") && ruleSet.VerifyBotRule.Verifies("bing"):
 		bot, exptractRDNS = "bing", []string{"search.msn.com"}
 	case strings.Contains(ua, "baiduspider") && ruleSet.VerifyBotRule.Verifies("baidu"):
@@ -70,7 +74,7 @@ func VerifyBot(reqData request.UserRequest, ruleSet *config.RuleSet, decision *a
 // verifies, ai_training, ai_search or ai_user, and the client is at an address the operator
 // publishes for that crawler. A claim the addresses do not confirm is left to the checks that
 // follow rather than blocked: the lists ship with Torii, so a crawler that moved is not at a
-// listed address until Torii is updated, and some operators publish none.
+// listed address until Torii is updated, and some crawlers have no list of their own.
 //
 // A crawler in verify_bot.block is blocked first, by its User-Agent alone: a client that only
 // claims to be a refused crawler loses nothing it should have. It can still read /robots.txt,

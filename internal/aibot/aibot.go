@@ -44,6 +44,11 @@ type Bot struct {
 	lower string
 	// lists are the files in ranges/ with the addresses its operator publishes for the crawler.
 	// Without any, the crawler cannot be verified.
+	//
+	// A list may be shared by crawlers that each send a User-Agent of their own, as the one of
+	// ClaudeBot, Claude-SearchBot and Claude-User is. A list that also covers other services of
+	// the operator does not belong here: one of them may fetch pages with a User-Agent its user
+	// chooses, and then anyone can send the crawler's name from a listed address.
 	lists []string
 }
 
@@ -78,7 +83,9 @@ var bots = []Bot{
 	bot("anthropic", "Claude-Agent", User, "anthropic-claude-agent"),
 	bot("perplexity", "Perplexity-User", User, "perplexity-user"),
 	bot("google", "Google-Agent", User, "google-agents"),
-	bot("google", "Google-GeminiNotebook", User, "google-fetchers"),
+	// Google lists its addresses only together with those of its other user-triggered fetchers.
+	// One of them, the website translation proxy, sends the User-Agent of its visitor.
+	bot("google", "Google-GeminiNotebook", User),
 	bot("meta", "meta-externalfetcher", User),
 	bot("amazon", "Amzn-User", User, "amazon-user"),
 	bot("mistral", "MistralAI-User", User, "mistral-user"),
@@ -156,7 +163,8 @@ func namesProduct(ua, token string) bool {
 }
 
 // Verify reports whether addr is one of the addresses the operator publishes for the crawler.
-// It is false for every address of a crawler whose operator publishes none.
+// It is false for every address when the crawler has no list: its operator publishes none, or
+// only one that covers other services too.
 func (b *Bot) Verify(addr netip.Addr) bool {
 	for _, list := range b.lists {
 		if ranges[list].Contains(addr) {

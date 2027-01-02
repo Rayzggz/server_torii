@@ -96,8 +96,9 @@ http_flood:
 # AI crawlers by what they fetch pages for, as torii.ai_bot under custom_rules lists them,
 # confirmed by the addresses their operators publish: ai_search, ai_user, ai_training
 #   The addresses ship with Torii, so a claim they do not confirm is left to the checks that follow:
-#   a crawler that moved is not at a listed address until Torii is updated, and Meta, AI2 and
-#   MistralAI-Training publish none.
+#   a crawler that moved is not at a listed address until Torii is updated, and some are never
+#   confirmed: Meta, AI2 and MistralAI-Training publish no addresses, and Google publishes those of
+#   Google-GeminiNotebook only together with services through which anyone can send that name.
 # block: AI crawlers that are blocked instead. The User-Agent is enough: a client that only claims
 # to be one is blocked too. Each entry is one of:
 #   ai_training, ai_search, ai_user   every crawler of that kind
