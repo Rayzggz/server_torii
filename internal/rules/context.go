@@ -25,11 +25,12 @@ type Context struct {
 	ipDone bool
 	ip     netip.Addr
 
-	// forms are the forms of the request URI, and form is the one the fields about its path are
-	// read from: Program sets it before it evaluates an expression. Every other field is the
-	// same for all forms.
-	forms uriform.Forms
-	form  uriform.Form
+	// forms are the forms of the request URI. Program sets form to each of them in turn before it
+	// evaluates an expression, and compareNode sets spelling to the ways to write that form. The
+	// fields about the path are read from spelling; every other field is the same for all of them.
+	forms    uriform.Forms
+	form     uriform.Form
+	spelling uriform.Spelling
 
 	queryDone bool
 	query     string
@@ -89,7 +90,7 @@ func (c *Context) uriArg(name string) string {
 }
 
 func (c *Context) uriExtension() string {
-	ext := path.Ext(c.form.Path)
+	ext := path.Ext(c.spelling.Path)
 	return strings.ToLower(strings.TrimPrefix(ext, "."))
 }
 

@@ -125,6 +125,16 @@ setup_cluster() {
         printf '/wildcard-site\n' >> "$node/rules/wildcard/URL_BlockList.conf"
         # Allow entries that leave room for a way around them: a directory and an extension.
         printf 'regex:^/open/\nregex:\\.css$\n' >> "$node/rules/exact/URL_AllowList.conf"
+        # Paths that clients have to escape, as they are read and as they are sent.
+        printf '%s\n' 'regex:^/文档/' '/my files/a' 'regex:^/%E5%9B%BE%E7%89%87/' '/your%20files/a' >> "$node/rules/exact/URL_AllowList.conf"
+        # Rules about such paths, one that lets requests off and one that blocks all but a directory.
+        sed -i '/^custom_rules:/,/^  rules:/s|^  rules:$|&\
+    - id: allow-escaped\
+      expression: '\''starts_with(http.request.uri.path, "/手册/") or http.request.uri.path eq "/%E6%89%8B%E5%86%8C%20a"'\''\
+      action: allow\
+    - id: block-others\
+      expression: '\''starts_with(http.request.uri.path, "/e2e/docs/") and not starts_with(http.request.uri.path, "/e2e/docs/文档/")'\''\
+      action: block|' "$node/rules/exact/Server.yml"
         sed -i 's/20\/30s/2\/30s/; s/session_ttl: 120s/session_ttl: 2s/' "$node/rules/failures/Server.yml"
         sed -i 's/unknown_action: continue/unknown_action: block/' "$node/rules/unknown/Server.yml"
         # The same site, handing its clients to the external provider instead of showing a CAPTCHA.

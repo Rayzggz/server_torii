@@ -9,12 +9,19 @@
 //
 // Torii cannot know whether merge_slashes is on, so a request has up to three forms: the one
 // that was typed and one for either setting. An ordinary request has one.
+//
+// Escapes alone do not make another form. /caf%C3%A9 and /café are one path to everything that
+// serves it, and a client has no choice but to escape it. Whoever writes a list or a rule can
+// write it either way, see Form. It is another form when an escape hides something that leads
+// elsewhere, such as a slash or a dot segment.
 package uriform
 
 import (
 	"bytes"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 )
 
 // Kind says what a form stands for. It is a set: forms that are equal are kept once.
@@ -29,21 +36,89 @@ const (
 	Unmerged
 )
 
-// Form is one reading of a request target.
+// Spelling is one way to write a form.
+type Spelling struct {
+	// URI is the path with the query, which is always as it was typed.
+	URI string
+	// Path is the path alone.
+	Path string
+}
+
+// Form is one reading of a request target: a path, and the ways to write it.
 type Form struct {
 	Kind Kind
-	// URI is the path with the query. The Raw form is the whole target, a fragment included;
-	// the others are the normalized path, followed by "?" and the query as it was typed when
-	// the query is not empty.
-	URI string
-	// Path is the path alone. In the Raw form nothing in it is decoded or resolved.
-	Path string
+	// Typed is the whole target as the client typed it, a fragment included. Only the form with
+	// the kind Raw has it.
+	Typed Spelling
+	// Plain is the path with its characters as they are. For a path nginx works with it is the
+	// normalized path, followed in the URI by "?" and the query when the query is not empty. For
+	// a form that is Raw alone it is what was typed, with every escape decoded except those that
+	// hide something, see hides.
+	Plain Spelling
+	// written has the ways Plain is written in a URL. It is nil when they all are Plain itself.
+	written *written
+}
+
+// written is filled when a condition asks for it, and once: a client can send a long path that
+// has to be escaped throughout, and there can be many conditions.
+type written struct {
+	once      [ReservedEscapes + 1]sync.Once
+	spellings [ReservedEscapes + 1][]Spelling
+}
+
+// Escapes says how the author of a condition wrote the path in it.
+type Escapes uint8
+
+const (
+	// NoEscapes means that there is no "%" in it: the characters are written as they are.
+	NoEscapes Escapes = iota
+	// NeededEscapes means that there is one. The path may be written the way clients send it.
+	NeededEscapes
+	// ReservedEscapes means that a character is escaped that clients send either way, such as
+	// "+". It is a case of its own because a condition on "%" alone is not meant for the path
+	// /c++/, which no client has to escape.
+	ReservedEscapes
+)
+
+// EscapesIn returns how a path is written in text, a literal or a regular expression.
+func EscapesIn(text string) Escapes {
+	escapes := NoEscapes
+	for i := 0; i < len(text); i++ {
+		if text[i] != '%' {
+			continue
+		}
+		escapes = NeededEscapes
+		if i+2 < len(text) {
+			high, low := unhex(text[i+1]), unhex(text[i+2])
+			if high <= 0xf && low <= 0xf && browserKeeps(high<<4|low) && !isUnreserved(high<<4|low) {
+				return ReservedEscapes
+			}
+		}
+	}
+	return escapes
+}
+
+// Ask reports whether a condition holds for the form. The author of the condition may have
+// written the path with its characters as they are or escaped, which escapes says.
+//
+// surely is the answer for a condition that lets a request off. It comes from the spellings that
+// follow from the path alone, whatever the client typed, and from the escaped ones only when the
+// author wrote escapes: a client must not get past "[^.]*" by typing "%2e" for the dot.
+//
+// possibly is the answer for a condition that acts against a request. It counts what the client
+// typed as well, so a condition about the escapes themselves, such as "%2e%2e", works too. It is
+// true whenever surely is.
+func (f Form) Ask(escapes Escapes, match func(Spelling) bool) (surely, possibly bool) {
+	if match(f.Plain) || slices.ContainsFunc(f.escaped(escapes), match) {
+		return true, true
+	}
+	return false, f.Kind&Raw != 0 && f.Typed != f.Plain && match(f.Typed)
 }
 
 // Forms is every form of one request target.
 type Forms struct {
 	raw   Form
-	other []Form // the normalized forms that differ from raw
+	other []Form // the normalized forms that are not the path that was typed
 	// refused is set for a target nginx answers with 400 whatever merge_slashes says.
 	refused bool
 }
@@ -51,39 +126,56 @@ type Forms struct {
 // Of returns the forms of a request target.
 func Of(target string) Forms {
 	path, query := Split(target)
-	forms := Forms{raw: Form{Kind: Raw, URI: target, Path: path}}
+	typed := Spelling{URI: target, Path: path}
+	forms := Forms{raw: Form{Kind: Raw, Typed: typed, Plain: typed}}
 	if isNormal(path) && isWithQuery(target, path, query) {
 		forms.raw.Kind |= Merged | Unmerged
+		forms.raw.prepare()
 		return forms
+	}
+	if plain := decodePlain(path); plain != path {
+		forms.raw.Plain = Spelling{URI: plain + target[len(path):], Path: plain}
 	}
 	forms.refused = true
 	for _, kind := range []Kind{Merged, Unmerged} {
 		if normalized, ok := normalize(path, kind == Merged); ok {
 			forms.refused = false
-			forms.add(Form{Kind: kind, URI: withQuery(normalized, query), Path: normalized})
+			forms.add(kind, Spelling{URI: withQuery(normalized, query), Path: normalized})
 		}
+	}
+	forms.raw.prepare()
+	for i := range forms.other {
+		forms.other[i].prepare()
 	}
 	return forms
 }
 
-// add adds a form, or its kind to the form that is equal to it.
-func (f *Forms) add(form Form) {
-	if form.URI == f.raw.URI && form.Path == f.raw.Path {
-		f.raw.Kind |= form.Kind
+// add adds the form of a kind, or its kind to the form that is the same path.
+func (f *Forms) add(kind Kind, plain Spelling) {
+	// With a fragment the typed target is not the URI that is served, though the path is the same.
+	if plain.Path == f.raw.Plain.Path && !strings.Contains(f.raw.Typed.URI, "#") {
+		f.raw.Kind |= kind
+		f.raw.Plain = plain
 		return
 	}
 	for i := range f.other {
-		if form.URI == f.other[i].URI && form.Path == f.other[i].Path {
-			f.other[i].Kind |= form.Kind
+		if f.other[i].Plain == plain {
+			f.other[i].Kind |= kind
 			return
 		}
 	}
-	f.other = append(f.other, form)
+	f.other = append(f.other, Form{Kind: kind, Plain: plain})
 }
 
 // Target returns the request target the forms were made of.
 func (f Forms) Target() string {
-	return f.raw.URI
+	return f.raw.Typed.URI
+}
+
+// Plain returns the target with the escapes decoded that hide nothing. Two targets that differ
+// in nothing else have the same forms.
+func (f Forms) Plain() string {
+	return f.raw.Plain.URI
 }
 
 // Any reports whether match holds for one of the forms. It is the question of an entry that
@@ -224,6 +316,116 @@ func resolveDots(out []byte, segment int) (resolved []byte, ok bool) {
 		return out[:parent+1], parent >= 0
 	}
 	return out, true
+}
+
+// hides reports whether an escape of c can be more than another way to write c. A program that
+// reads the path may take a slash, a backslash or a semicolon for a separator when it is typed
+// and not when it is escaped, or the other way round; "%", "?" and "#" begin something when they
+// are not escaped; and some programs drop control characters.
+func hides(c byte) bool {
+	return c < 0x20 || c == 0x7f || strings.IndexByte(`/\;%?#`, c) >= 0
+}
+
+// decodePlain decodes the escapes of a path that hide nothing. It leaves the others as they are,
+// and what is not an escape. If that is the path nginx works with, nothing but the spelling was
+// special about the typed one.
+func decodePlain(path string) string {
+	if !strings.Contains(path, "%") {
+		return path
+	}
+	out := make([]byte, 0, len(path))
+	for i := 0; i < len(path); i++ {
+		if path[i] == '%' && i+2 < len(path) {
+			high, low := unhex(path[i+1]), unhex(path[i+2])
+			if high <= 0xf && low <= 0xf && !hides(high<<4|low) {
+				out = append(out, high<<4|low)
+				i += 2
+				continue
+			}
+		}
+		out = append(out, path[i])
+	}
+	return string(out)
+}
+
+// prepare makes room for the escaped spellings if the path has any.
+func (f *Form) prepare() {
+	for i := 0; i < len(f.Plain.Path); i++ {
+		if !isUnreserved(f.Plain.Path[i]) {
+			f.written = new(written)
+			return
+		}
+	}
+}
+
+// escaped returns Plain as it is written in a URL by an author who writes such escapes. Programs
+// do not agree on the characters that have to be escaped, so there can be more than one way, and
+// none when every character can stay.
+func (f Form) escaped(escapes Escapes) []Spelling {
+	if f.written == nil || escapes == NoEscapes {
+		return nil
+	}
+	f.written.once[escapes].Do(func() {
+		keepers := []func(byte) bool{browserKeeps, browserShows}
+		if escapes == ReservedEscapes {
+			keepers = append(keepers, componentKeeps, isUnreserved)
+		}
+		f.written.spellings[escapes] = f.escapeWith(keepers)
+	})
+	return f.written.spellings[escapes]
+}
+
+// escapeWith returns the different ways to write Plain when one of the functions says which
+// characters stay as they are.
+func (f Form) escapeWith(keepers []func(byte) bool) []Spelling {
+	path, suffix := f.Plain.Path, f.Plain.URI[len(f.Plain.Path):]
+	var spellings []Spelling
+	for _, keeps := range keepers {
+		for _, digits := range []string{"0123456789ABCDEF", "0123456789abcdef"} {
+			// In a form that is Raw alone, a "%" begins an escape that was left as it is.
+			escaped := escapePath(path, digits, f.Kind == Raw, keeps)
+			spelling := Spelling{URI: escaped + suffix, Path: escaped}
+			if escaped != path && !slices.Contains(spellings, spelling) {
+				spellings = append(spellings, spelling)
+			}
+		}
+	}
+	return spellings
+}
+
+// browserKeeps reports whether a browser sends c in a path as it is.
+func browserKeeps(c byte) bool {
+	return c > 0x20 && c < 0x7f && strings.IndexByte("\"#<>?`{}^%\\", c) < 0
+}
+
+// browserShows reports whether a browser shows c in its address bar as it is: /café/a%20b.
+func browserShows(c byte) bool {
+	return c >= 0x80 || browserKeeps(c)
+}
+
+// componentKeeps reports whether encodeURIComponent in JavaScript keeps c, or c is a slash.
+func componentKeeps(c byte) bool {
+	return isUnreserved(c) || strings.IndexByte("!'()*", c) >= 0
+}
+
+// isUnreserved reports whether c is a slash or one of the characters that never have to be
+// escaped. Functions such as rawurlencode in PHP escape every other one.
+func isUnreserved(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("/-._~", c) >= 0
+}
+
+func escapePath(path, digits string, keepPercent bool, keeps func(byte) bool) string {
+	var out strings.Builder
+	for i := 0; i < len(path); i++ {
+		if c := path[i]; keeps(c) || c == '%' && keepPercent {
+			out.WriteByte(c)
+		} else {
+			out.WriteByte('%')
+			out.WriteByte(digits[c>>4])
+			out.WriteByte(digits[c&0xf])
+		}
+	}
+	return out.String()
 }
 
 // unhex returns the value of a hexadecimal digit, or a value above 0xf for any other byte.

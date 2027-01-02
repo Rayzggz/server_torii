@@ -146,7 +146,8 @@ func TestURLListsByAction(t *testing.T) {
 	named := MustNewList("named", ListURL, action.ActionNone, entries...)
 	for uri, want := range map[string]struct{ letsOff, applies bool }{
 		"/health":             {true, true},
-		"/%68ealth":           {false, true},
+		"/%68ealth":           {true, true},
+		"//health":            {false, true},
 		"/static/a":           {true, true},
 		"/static/../account":  {false, true},
 		"//static/a":          {false, true},

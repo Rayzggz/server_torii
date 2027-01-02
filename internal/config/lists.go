@@ -157,12 +157,12 @@ func (s *ListSet) IPMatcher(name string) (func(netip.Addr) bool, error) {
 	return l.ips.Contains, nil
 }
 
-func (s *ListSet) StringMatcher(name string) (func(string) bool, error) {
+func (s *ListSet) StringMatcher(name string) (match func(string) bool, escapes uriform.Escapes, err error) {
 	l, err := s.referenced(name, ListURL)
 	if err != nil {
-		return nil, err
+		return nil, uriform.NoEscapes, err
 	}
-	return l.urls.Match, nil
+	return l.urls.Match, l.urls.Escapes(), nil
 }
 
 func (s *ListSet) referenced(name string, want ListType) (*List, error) {

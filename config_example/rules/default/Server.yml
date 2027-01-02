@@ -29,8 +29,11 @@
 #            expression has to match every form, and sees only the path: `regex:\.css$` lets
 #            /site.css?v=2 off and not /account?x=.css. To let a request off for its query string
 #            write the whole URI, or a custom rule with http.request.uri.query.
-# A path with escapes has two forms, as typed and decoded, and an allow expression has to match
-# both of them: `regex:^/my(%20| )files/`.
+# A client has to escape a space and every character outside ASCII in a path, and that makes no
+# other form of it. Write such a path as you read it or as it is sent, in an entry and in a
+# regular expression: `/café/my files`, `/café/my%20files` and `/caf%C3%A9/my%20files` are the
+# same. Only the escapes of / \ ; % ? # and of control characters are more than another spelling:
+# a path with %2F in it has two forms, one of them with a slash.
 #
 # Blank lines and lines starting with `#` are skipped in the files; any other line that is not
 # valid rejects the whole configuration.
@@ -286,8 +289,9 @@ custom_rules: # Cloudflare-style expression rules, evaluated top to bottom after
   #   URI, like the URL lists above: as the client typed it, and as the path nginx makes of it (//admin, /%61dmin
   #   and /x/../admin are /admin). The expression is evaluated once for each form. block, challenge and log apply
   #   when it holds for one of them; allow, skip and continue only when it holds for all of them.
-  #   Write a path decoded: eq "/my files/a" catches every spelling. An expression that has to hold for all
-  #   forms of a path with escapes, or a "not" in front of one, needs both: in {"/my files/a" "/my%20files/a"}.
+  #   Write a path as you read it or as it is sent: "/café/my files" and "/caf%C3%A9/my%20files" mean the same with
+  #   every operator, for every action and after "not". An escape that only the client chose, such as %2e for a
+  #   dot, can be matched by block, challenge and log, and never helps a request to be let off.
   # Operators: eq ==, ne !=, contains, wildcard, strict wildcard, matches ~, in {...}, lt le gt ge (numbers only: len() and http.connection.requests)
   #   in $name tests a field against a list above: an IP field against an ip list, a string field against a url list.
   #   It is part of the expression: the value is compared with the entries as they are written, and the action of

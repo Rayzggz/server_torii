@@ -37,27 +37,44 @@ type value struct {
 	b  bool
 }
 
-// valueNode produces a typed value: a field, a function call or a constant.
+// valueNode produces a typed value: a field, a function call or a constant. ofPath reports
+// whether it depends on the path of the request, which can be written in more than one way.
 type valueNode interface {
 	kind() kind
 	value(ctx *Context) value
+	ofPath() bool
 }
 
 // boolNode is a condition.
 type boolNode interface {
-	test(ctx *Context) bool
+	test(ctx *Context) answer
 }
 
+// answer says whether a condition holds. The path of a request can be written in more than one
+// way, and a condition on it may hold for one way and not for another: surely is the answer that
+// counts when a request is let off, possibly the one that counts against it. See uriform.Form.
+// For every other condition they are the same.
+type answer struct{ surely, possibly bool }
+
 type fieldNode struct {
-	k   kind
-	get func(ctx *Context) value
+	k    kind
+	get  func(ctx *Context) value
+	path bool
 }
 
 func (n fieldNode) kind() kind               { return n.k }
 func (n fieldNode) value(ctx *Context) value { return n.get(ctx) }
+func (n fieldNode) ofPath() bool             { return n.path }
 
 func stringField(get func(ctx *Context) string) fieldNode {
 	return fieldNode{k: kindString, get: func(ctx *Context) value { return value{s: get(ctx)} }}
+}
+
+// pathField is a string field that is read from ctx.spelling.
+func pathField(get func(ctx *Context) string) fieldNode {
+	field := stringField(get)
+	field.path = true
+	return field
 }
 
 var fields = map[string]fieldNode{
@@ -65,10 +82,10 @@ var fields = map[string]fieldNode{
 	"ip.src.country":                  stringField((*Context).countryCode),
 	"ip.geoip.country":                stringField((*Context).countryCode),
 	"http.host":                       stringField(func(ctx *Context) string { return ctx.req.Host }),
-	"http.request.uri":                stringField(func(ctx *Context) string { return ctx.form.URI }),
-	"http.request.uri.path":           stringField(func(ctx *Context) string { return ctx.form.Path }),
+	"http.request.uri":                pathField(func(ctx *Context) string { return ctx.spelling.URI }),
+	"http.request.uri.path":           pathField(func(ctx *Context) string { return ctx.spelling.Path }),
 	"http.request.uri.query":          stringField((*Context).uriQuery),
-	"http.request.uri.path.extension": stringField((*Context).uriExtension),
+	"http.request.uri.path.extension": pathField((*Context).uriExtension),
 	"http.request.method":             stringField(func(ctx *Context) string { return strings.ToUpper(ctx.req.Method) }),
 	"http.user_agent":                 stringField(func(ctx *Context) string { return ctx.req.UserAgent }),
 	"http.referer":                    stringField(func(ctx *Context) string { return ctx.header("Referer") }),
@@ -123,6 +140,7 @@ type constNode struct {
 
 func (n constNode) kind() kind           { return n.k }
 func (n constNode) value(*Context) value { return n.v }
+func (n constNode) ofPath() bool         { return false }
 
 // stringFunc is lower(), upper() or url_decode().
 type stringFunc struct {
@@ -130,7 +148,8 @@ type stringFunc struct {
 	fn  func(string) string
 }
 
-func (n stringFunc) kind() kind { return kindString }
+func (n stringFunc) kind() kind   { return kindString }
+func (n stringFunc) ofPath() bool { return n.arg.ofPath() }
 func (n stringFunc) value(ctx *Context) value {
 	return value{s: n.fn(n.arg.value(ctx).s)}
 }
@@ -144,7 +163,8 @@ func urlDecode(s string) string {
 
 type lenFunc struct{ arg valueNode }
 
-func (n lenFunc) kind() kind { return kindInt }
+func (n lenFunc) kind() kind   { return kindInt }
+func (n lenFunc) ofPath() bool { return n.arg.ofPath() }
 func (n lenFunc) value(ctx *Context) value {
 	return value{n: int64(len(n.arg.value(ctx).s))}
 }
@@ -156,39 +176,73 @@ type affixFunc struct {
 	fn    func(s, affix string) bool
 }
 
-func (n affixFunc) kind() kind { return kindBool }
+func (n affixFunc) kind() kind   { return kindBool }
+func (n affixFunc) ofPath() bool { return n.arg.ofPath() }
 func (n affixFunc) value(ctx *Context) value {
 	return value{b: n.fn(n.arg.value(ctx).s, n.affix)}
 }
 
-// boolValue lets a boolean field or function stand alone as a condition.
-type boolValue struct{ v valueNode }
-
-func (n boolValue) test(ctx *Context) bool { return n.v.value(ctx).b }
-
-// compareNode applies a predicate compiled from an operator and its literal.
+// compareNode applies a predicate compiled from an operator and its literal. escapes says how a
+// path is written in the literal.
 type compareNode struct {
-	lhs  valueNode
-	pred func(value) bool
+	lhs     valueNode
+	pred    func(value) bool
+	escapes uriform.Escapes
 }
 
-func (n compareNode) test(ctx *Context) bool { return n.pred(n.lhs.value(ctx)) }
+func (n compareNode) test(ctx *Context) answer {
+	if !n.lhs.ofPath() {
+		holds := n.pred(n.lhs.value(ctx))
+		return answer{holds, holds}
+	}
+	surely, possibly := ctx.form.Ask(n.escapes, func(s uriform.Spelling) bool {
+		ctx.spelling = s
+		return n.pred(n.lhs.value(ctx))
+	})
+	return answer{surely, possibly}
+}
+
+// isTrue is the predicate of a boolean field or function that stands alone as a condition.
+func isTrue(v value) bool { return v.b }
+
+// not turns an answer around: "not x" surely holds when x cannot possibly hold, and possibly
+// when x does not surely hold.
+func (a answer) not() answer { return answer{!a.possibly, !a.surely} }
+
+func (a answer) and(b answer) answer { return answer{a.surely && b.surely, a.possibly && b.possibly} }
+
+func (a answer) or(b answer) answer { return answer{a.surely || b.surely, a.possibly || b.possibly} }
 
 type notNode struct{ x boolNode }
 
-func (n notNode) test(ctx *Context) bool { return !n.x.test(ctx) }
+func (n notNode) test(ctx *Context) answer { return n.x.test(ctx).not() }
 
 type andNode struct{ l, r boolNode }
 
-func (n andNode) test(ctx *Context) bool { return n.l.test(ctx) && n.r.test(ctx) }
+func (n andNode) test(ctx *Context) answer {
+	l := n.l.test(ctx)
+	if !l.possibly {
+		return l // the other condition is not looked at
+	}
+	return l.and(n.r.test(ctx))
+}
 
 type orNode struct{ l, r boolNode }
 
-func (n orNode) test(ctx *Context) bool { return n.l.test(ctx) || n.r.test(ctx) }
+func (n orNode) test(ctx *Context) answer {
+	l := n.l.test(ctx)
+	if l.surely {
+		return l
+	}
+	return l.or(n.r.test(ctx))
+}
 
 type xorNode struct{ l, r boolNode }
 
-func (n xorNode) test(ctx *Context) bool { return n.l.test(ctx) != n.r.test(ctx) }
+func (n xorNode) test(ctx *Context) answer {
+	l, r := n.l.test(ctx), n.r.test(ctx)
+	return l.and(r.not()).or(l.not().and(r))
+}
 
 // Program is a compiled rule expression. It is immutable and safe for concurrent use.
 type Program struct {
@@ -196,22 +250,22 @@ type Program struct {
 	root boolNode
 }
 
-// Eval reports whether the request in ctx matches the expression in any form of its URI, which
-// is what a rule against the request asks. The whole expression is judged for one form at a
-// time, so "not" and "in $list" keep their meaning: an expression for everything that is not
-// below /public/ matches a request if one of the paths it stands for is outside /public/.
+// Eval reports whether the request in ctx possibly matches the expression in any form of its
+// URI, which is what a rule against the request asks. The whole expression is judged for one
+// form at a time, so "not" and "in $list" keep their meaning: an expression for everything that
+// is not below /public/ matches a request if one of the paths it stands for is outside /public/.
 func (p *Program) Eval(ctx *Context) bool {
-	return ctx.forms.Any(func(form uriform.Form) bool { return p.evalForm(ctx, form) })
+	return ctx.forms.Any(func(form uriform.Form) bool { return p.evalForm(ctx, form).possibly })
 }
 
-// EvalAll reports whether the request in ctx matches the expression in every form of its URI,
-// which is what a rule that lets the request off asks. A request nginx refuses for its URI
+// EvalAll reports whether the request in ctx surely matches the expression in every form of its
+// URI, which is what a rule that lets the request off asks. A request nginx refuses for its URI
 // matches nothing here, not even "true".
 func (p *Program) EvalAll(ctx *Context) bool {
-	return ctx.forms.All(func(form uriform.Form) bool { return p.evalForm(ctx, form) })
+	return ctx.forms.All(func(form uriform.Form) bool { return p.evalForm(ctx, form).surely })
 }
 
-func (p *Program) evalForm(ctx *Context, form uriform.Form) bool {
+func (p *Program) evalForm(ctx *Context, form uriform.Form) answer {
 	ctx.form = form
 	return p.root.test(ctx)
 }

@@ -195,14 +195,15 @@ rejected with a message that says so. Rates are unchanged: `"150/10s"`.
   makes of the request: escapes decoded once, `.` and `..` resolved, repeated slashes joined.
   - In a list that blocks or challenges, an entry applies when either of them matches. It still
     sees the query string. There is nothing to change.
-  - In an **allow** list, an entry without `regex:` still lets off exactly the URI it says and no
-    other spelling. A `regex:` entry has to match both, and **no longer sees the query string**:
+  - In an **allow** list, an entry without `regex:` still lets off exactly the URI it says, and
+    not `//health` for `/health`. A `regex:` entry has to match both, and **no longer sees the query string**:
     `regex:\.css$` lets `/site.css?v=2` off and not `/account?x=.css`. To let requests off for
     their query string, write the whole URI as an exact entry, or a custom rule with
     `http.request.uri.query`. An expression that needs a `?` to match is reported as a warning at
     start and by `-check-config`.
-  - A path with escapes is typed in one way and read in another, and a `regex:` entry of an allow
-    list has to match both: `^/my%20files/` becomes `regex:^/my(%20| )files/`.
+  - Escapes alone do not make another path: `/my files/` and `/my%20files/` are the same in a list
+    and in a rule, and you can write either. An escaped slash (`%2F`) or `..` is still read both
+    ways.
   - Custom rules work the same way: `block`, `challenge` and `log` apply when the expression holds
     for either, `allow`, `skip` and `continue` only when it holds for both.
 - **An invalid line rejects the configuration.** 1.x skipped it.

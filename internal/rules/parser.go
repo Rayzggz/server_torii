@@ -13,7 +13,8 @@ import (
 // tested against an IP list, a string field against a URL list.
 type Lists interface {
 	IPMatcher(name string) (func(netip.Addr) bool, error)
-	StringMatcher(name string) (func(string) bool, error)
+	// StringMatcher also returns how the paths are written in the list.
+	StringMatcher(name string) (match func(string) bool, escapes uriform.Escapes, err error)
 }
 
 // Compile parses a Cloudflare-style rule expression and type-checks it against the known fields.
@@ -195,7 +196,8 @@ func (p *parser) parseComparison() (boolNode, error) {
 	op, opTok, ok := p.parseOperator()
 	if !ok {
 		if lhs.kind() == kindBool {
-			return boolValue{lhs}, nil
+			affix, _ := lhs.(affixFunc)
+			return compareNode{lhs: lhs, pred: isTrue, escapes: uriform.EscapesIn(affix.affix)}, nil
 		}
 		return nil, p.errorf(opTok, "expected a comparison operator after %s, got %s", start, opTok)
 	}
@@ -203,28 +205,32 @@ func (p *parser) parseComparison() (boolNode, error) {
 		return nil, p.errorf(opTok, "operator %q cannot be used with %s values", op, lhs.kind())
 	}
 	if op == "in" {
-		pred, err := p.parseSet(lhs.kind())
+		pred, escapes, err := p.parseSet(lhs.kind())
 		if err != nil {
 			return nil, err
 		}
-		return compareNode{lhs: lhs, pred: pred}, nil
+		return compareNode{lhs: lhs, pred: pred, escapes: escapes}, nil
 	}
+	escapes := uriform.EscapesIn(p.peek().text)
 	pred, err := p.parseLiteralPredicate(lhs.kind(), op)
 	if err != nil {
 		return nil, err
 	}
-	return compareNode{lhs: lhs, pred: pred}, nil
+	node := compareNode{lhs: lhs, pred: pred, escapes: escapes}
+	if op == "ne" {
+		return notNode{node}, nil
+	}
+	return node, nil
 }
 
+// parseLiteralPredicate reads the literal after an operator. The predicate for "ne" is the one
+// for "eq": the caller negates it.
 func (p *parser) parseLiteralPredicate(k kind, op string) (func(value) bool, error) {
 	switch k {
 	case kindIP:
 		prefix, err := p.parseIPLiteral()
 		if err != nil {
 			return nil, err
-		}
-		if op == "ne" {
-			return func(v value) bool { return !v.ip.IsValid() || !prefix.Contains(v.ip) }, nil
 		}
 		return func(v value) bool { return v.ip.IsValid() && prefix.Contains(v.ip) }, nil
 	case kindInt:
@@ -241,10 +247,8 @@ func (p *parser) parseLiteralPredicate(k kind, op string) (func(value) bool, err
 	}
 	lit := t.text
 	switch op {
-	case "eq":
+	case "eq", "ne":
 		return func(v value) bool { return v.s == lit }, nil
-	case "ne":
-		return func(v value) bool { return v.s != lit }, nil
 	case "contains":
 		return func(v value) bool { return strings.Contains(v.s, lit) }, nil
 	case "wildcard", "strict wildcard":
@@ -264,8 +268,6 @@ func (p *parser) parseLiteralPredicate(k kind, op string) (func(value) bool, err
 
 func intPredicate(op string, n int64) func(value) bool {
 	switch op {
-	case "ne":
-		return func(v value) bool { return v.n != n }
 	case "lt":
 		return func(v value) bool { return v.n < n }
 	case "le":
@@ -274,42 +276,43 @@ func intPredicate(op string, n int64) func(value) bool {
 		return func(v value) bool { return v.n > n }
 	case "ge":
 		return func(v value) bool { return v.n >= n }
-	default:
+	default: // eq, ne
 		return func(v value) bool { return v.n == n }
 	}
 }
 
 // parseListRef resolves $name, which stands where a {…} set could.
-func (p *parser) parseListRef(k kind) (func(value) bool, error) {
+func (p *parser) parseListRef(k kind) (pred func(value) bool, escapes uriform.Escapes, err error) {
 	t := p.next()
 	if p.lists == nil {
-		return nil, p.errorf(t, "no lists are defined, so $%s cannot be used", t.text)
+		return nil, 0, p.errorf(t, "no lists are defined, so $%s cannot be used", t.text)
 	}
 	switch k {
 	case kindIP:
 		match, err := p.lists.IPMatcher(t.text)
 		if err != nil {
-			return nil, p.errorf(t, "%v", err)
+			return nil, 0, p.errorf(t, "%v", err)
 		}
-		return func(v value) bool { return v.ip.IsValid() && match(v.ip) }, nil
+		return func(v value) bool { return v.ip.IsValid() && match(v.ip) }, uriform.NoEscapes, nil
 	case kindString:
-		match, err := p.lists.StringMatcher(t.text)
+		match, escapes, err := p.lists.StringMatcher(t.text)
 		if err != nil {
-			return nil, p.errorf(t, "%v", err)
+			return nil, 0, p.errorf(t, "%v", err)
 		}
-		return func(v value) bool { return match(v.s) }, nil
+		return func(v value) bool { return match(v.s) }, escapes, nil
 	default:
-		return nil, p.errorf(t, "a list cannot be compared with a value of type %s", k)
+		return nil, 0, p.errorf(t, "a list cannot be compared with a value of type %s", k)
 	}
 }
 
-// parseSet reads {a b c}, with optional commas between the items, or $name.
-func (p *parser) parseSet(k kind) (func(value) bool, error) {
+// parseSet reads {a b c}, with optional commas between the items, or $name. escapes says how a
+// path is written in the items.
+func (p *parser) parseSet(k kind) (pred func(value) bool, escapes uriform.Escapes, err error) {
 	if p.peek().kind == tokListRef {
 		return p.parseListRef(k)
 	}
 	if _, err := p.expect(tokLBrace, `"{"`); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	var (
 		strs     = map[string]struct{}{}
@@ -331,26 +334,27 @@ func (p *parser) parseSet(k kind) (func(value) bool, error) {
 		case kindIP:
 			prefix, err := p.parseIPLiteral()
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			prefixes = append(prefixes, prefix)
 		case kindInt:
 			n, err := p.parseIntLiteral()
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			ints[n] = struct{}{}
 		default:
 			s, err := p.expect(tokString, "a string literal or \"}\"")
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			strs[s.text] = struct{}{}
+			escapes = max(escapes, uriform.EscapesIn(s.text))
 		}
 		count++
 	}
 	if count == 0 {
-		return nil, fmt.Errorf("set must not be empty")
+		return nil, 0, fmt.Errorf("set must not be empty")
 	}
 	switch k {
 	case kindIP:
@@ -364,11 +368,11 @@ func (p *parser) parseSet(k kind) (func(value) bool, error) {
 				}
 			}
 			return false
-		}, nil
+		}, escapes, nil
 	case kindInt:
-		return func(v value) bool { _, ok := ints[v.n]; return ok }, nil
+		return func(v value) bool { _, ok := ints[v.n]; return ok }, escapes, nil
 	default:
-		return func(v value) bool { _, ok := strs[v.s]; return ok }, nil
+		return func(v value) bool { _, ok := strs[v.s]; return ok }, escapes, nil
 	}
 }
 

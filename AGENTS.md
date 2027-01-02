@@ -123,6 +123,9 @@ tests/e2e/        Bash 端到端测试:lib.sh(工具)、scenarios/<组>.sh、fix
   原文、按 `merge_slashes on` 归一化、按 `merge_slashes off` 归一化,去重后通常只有一个。
   对请求不利或只记录的(block、challenge、log)任一形式匹配就生效(`Forms.Any`);放行类的(列表的 allow,规则的
   allow、skip、continue)要所有形式都匹配(`Forms.All`),nginx 会拒绝的目标一律不放行。允许列表的正则只看路径,不看查询串。
+  只是转义不同(中文、空格、`%61`)不算另一个形式:`Form.Plain` 是解码后的写法,站点写的是原字符还是 `%XX` 都要能匹配,
+  所以比对一律经过 `Form.Ask`,不要直接拿某个字符串比。它给出两个回答:`surely` 只看路径本身,用于放行;`possibly`
+  还算上客户端自己选的写法(如 `%2e`),用于拦截;`not` 把两者互换。`/ \ ; % ? #` 和控制字符的转义会改变含义,仍是单独的形式。
   归一化必须与 nginx 的 `ngx_http_parse_complex_uri` 逐字节一致,改它要拿真 nginx 的 `$uri` 对照。
   `action.CleanPath` 和 scanner 的解码是另外的用途(分组、找特征),不能拿来判断路径。
 - 限速计数器、临时规则、日志、分析器状态全部**按站点 ID 隔离**。
@@ -213,7 +216,8 @@ torii.yml 的新项同理:`config/model.go`(带 `validate` 标签)、`config/def
 ### 自定义规则表达式
 
 加字段改 `rules/eval.go`(`fields`/`mapFields`),取值逻辑放 `rules/context.go` 并做成惰性、只算一次;
-与路径有关的字段从 `ctx.form` 取,不能缓存:整条表达式对 URI 的每个形式各求值一次。
+与路径有关的字段用 `pathField` 声明,从 `ctx.spelling` 取,不能缓存:整条表达式对 URI 的每个形式各求值一次,
+其中每个比较再对这个形式的各种写法求值(`compareNode`)。包着字段的新函数要实现 `ofPath`。
 加函数改 `parser.go` 的 `parseCall`;加运算符要同时改 `operatorAliases` 和 `operatorsByKind`。
 表达式在加载配置时编译并做类型检查,求值路径上不能有会失败的解析。更新示例 `Server.yml` 里
 `custom_rules` 上方的字段清单。

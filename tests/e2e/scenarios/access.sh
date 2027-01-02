@@ -34,10 +34,18 @@ test_access() {
     expect pass 1 203.0.113.110 0001000000000000 '/neutral?next=/../blocked'
     # An entry that lets requests off does so for the path nginx serves and not for the query. The
     # site challenges every request its allow list does not let off.
-    for uri in /allowed /open/page '/open/a%20b?next=/../x' '/site.css?v=2'; do
+    for uri in /allowed /%61llowed /open/page '/open/a%20b?next=/../x' '/site.css?v=2'; do
         expect pass 1 203.0.113.112 0010001000000000 "$uri" exact.e2e.test
     done
-    for uri in //allowed /%61llowed '/allowed?x=1' /open/../page /open/%2e%2e/page /open/..%2Fpage '/page?x=.css' '/page?.css'; do
+    for uri in //allowed '/allowed?x=1' /open/../page /open/%2e%2e/page /open/..%2Fpage '/page?x=.css' '/page?.css'; do
+        expect challenge 1 203.0.113.112 0010001000000000 "$uri" exact.e2e.test --path-as-is
+    done
+    # A path that has to be escaped is written in a list either way. The lists have /文档/ and
+    # "/my files/a" as they are read, and /图片/ and "/your files/a" as they are sent.
+    for uri in /%E6%96%87%E6%A1%A3/a /%e6%96%87%e6%a1%a3/a%20b /%E5%9B%BE%E7%89%87/a /%e5%9b%be%e7%89%87/a /my%20files/a /your%20files/a; do
+        expect pass 1 203.0.113.112 0010001000000000 "$uri" exact.e2e.test
+    done
+    for uri in /%E6%96%87/a /%E6%96%87%E6%A1%A3/../page /%E5%9B%BE%E7%89%87/%2e%2e/page /%E6%96%87%E6%A1%A3%2F..%2Fpage /%25E6%2596%2587%25E6%25A1%25A3/a //my%20files/a '/my%20files/a?x=1'; do
         expect challenge 1 203.0.113.112 0010001000000000 "$uri" exact.e2e.test --path-as-is
     done
 }

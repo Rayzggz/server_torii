@@ -4,6 +4,7 @@ import (
 	"server_torii/internal/action"
 	"server_torii/internal/config"
 	"server_torii/internal/rules"
+	"strings"
 	"testing"
 )
 
@@ -65,7 +66,7 @@ func TestV1URLAllowListIsNotWalkedAround(t *testing.T) {
 		"exact": {[]string{"/health", "/search?q=1", "/a%20b"}, []uriCase{
 			{"/health", "pass"},
 			{"/health?x=1", "block"},
-			{"/%68ealth", "block"},
+			{"/%68ealth", "pass"}, // the same path
 			{"//health", "block"},
 			{"/search?q=1", "pass"},
 			{"/search?q=2", "block"},
@@ -143,7 +144,8 @@ func TestV1CustomRulesAreNotWalkedAround(t *testing.T) {
 		{"/api/../admin", "block"},
 		{"/api/%2e%2e/admin", "block"},
 		{"/admin#/api/", "block"},
-		{"/%61pi/users", "block"}, // the typed form does not match
+		{"/%61pi/users", "pass"}, // the same path
+		{"//api/users", "block"}, // the typed form does not match
 		{"/api/%zz", "block"},
 	}
 	for name, tt := range map[string]struct {
@@ -224,9 +226,9 @@ func TestV1MergeSlashesOnAndOff(t *testing.T) {
 		"block the path of one":     {customRule(t, "r", action.ActionBlock, `starts_with(http.request.uri.path, "/private/")`), "block"},
 		"block the path of another": {customRule(t, "r", action.ActionBlock, `http.request.uri.path eq "/x"`), "block"},
 		"block neither":             {customRule(t, "r", action.ActionBlock, `http.request.uri.path eq "/y"`), "pass"},
-		"allow the path of one":     {customRule(t, "r", action.ActionAllow, `starts_with(http.request.uri.path, "/%70rivate") or http.request.uri.path eq "/private/x"`), "block"},
-		"allow the path of another": {customRule(t, "r", action.ActionAllow, `starts_with(http.request.uri.path, "/%70rivate") or http.request.uri.path eq "/x"`), "block"},
-		"allow every path":          {customRule(t, "r", action.ActionAllow, `starts_with(http.request.uri.path, "/%70rivate") or http.request.uri.path in {"/x" "/private/x"}`), "pass"},
+		"allow the path of one":     {customRule(t, "r", action.ActionAllow, `http.request.uri.path in {"/private//../x" "/private/x"}`), "block"},
+		"allow the path of another": {customRule(t, "r", action.ActionAllow, `http.request.uri.path in {"/private//../x" "/x"}`), "block"},
+		"allow every path":          {customRule(t, "r", action.ActionAllow, `http.request.uri.path in {"/private//../x" "/private/x" "/x"}`), "pass"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newV1Server(t)
@@ -268,10 +270,124 @@ func TestV1RulesJudgeListsPerForm(t *testing.T) {
 		{"/health", "pass"},
 		{"/health?x=1", "pass"},
 		{"/open/../a", "block"},
-		{"/%68ealth", "block"},
+		{"/%68ealth", "pass"},
+		{"//health", "block"},
 		{"/closed/a", "challenge"},
 		{"/%63losed/a", "challenge"},
 		{"/open/../closed/a", "challenge"},
 		{"//admin?x", "challenge"},
 	})
+}
+
+// A path with characters that a URL has to escape, such as Chinese ones, can be written either way
+// in a list or a rule. What a client sends is always escaped, by every client in its own way.
+func TestV1EscapedPathsAreWrittenEitherWay(t *testing.T) {
+	inside := []string{"/%E6%96%87/a", "/%e6%96%87/a", "/\xe6\x96\x87/a", "/%E6%96%87/a%20b", "/%E6%96%87/%61?x=1", "/%E6%96%87/100%25", "/%E6%96%87/a%2Fb"}
+	outside := []string{"/", "/a", "/%E6%96%87x/a", "/%E6%96%87/../account", "/%E6%96%87/%2e%2e/account", "/%E6%96%87%2F..%2Faccount", "/%25E6%2596%2587/a", "/account#/%E6%96%87/", "/account?/%E6%96%87/"}
+	// A path that only leads there is not let off, and not taken for one outside either.
+	around := []string{"/account/../%E6%96%87/a"}
+
+	rest := config.MustNewList("the_rest", config.ListURL, action.ActionBlock, "regex:")
+	restRule := customRule(t, "rest", action.ActionBlock, `true`)
+	setUps := map[string]func(rs *config.RuleSet, written string){
+		"allow list": func(rs *config.RuleSet, written string) {
+			rs.Lists = config.NewListSet(config.MustNewList("open", config.ListURL, action.ActionAllow, "regex:^/"+written+"/"), rest)
+		},
+		"allow list in a rule": func(rs *config.RuleSet, written string) {
+			rs.Lists = config.NewListSet(config.MustNewList("open", config.ListURL, action.ActionNone, "regex:^/"+written+"/"))
+			prog, err := rules.Compile(`http.request.uri.path in $open`, rs.Lists)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rs.CustomRules = &rules.CustomRules{Enabled: true, Rules: []*rules.Rule{{ID: "r", Action: action.ActionAllow, Program: prog}, restRule}}
+		},
+	}
+	for name, r := range map[string]struct {
+		act  action.Action
+		expr string
+	}{
+		"allow starts_with": {action.ActionAllow, `starts_with(http.request.uri.path, "/%s/")`},
+		"allow wildcard":    {action.ActionAllow, `http.request.uri.path wildcard "/%s/*"`},
+		"allow matches":     {action.ActionAllow, `http.request.uri matches "^/%s/"`},
+		"skip contains":     {action.ActionSkip, `http.request.uri.path contains "%s/" and starts_with(http.request.uri, "/%s/")`},
+		"continue not not":  {action.ActionContinue, `not (not starts_with(http.request.uri.path, "/%s/"))`},
+		"block not":         {action.ActionBlock, `not starts_with(http.request.uri.path, "/%s/")`},
+		"block xor":         {action.ActionBlock, `starts_with(http.request.uri.path, "/%s/") xor true`},
+	} {
+		setUps[name] = func(rs *config.RuleSet, written string) {
+			list := []*rules.Rule{customRule(t, "r", r.act, strings.ReplaceAll(r.expr, "%s", written), "CustomRules")}
+			if r.act != action.ActionBlock {
+				list = append(list, restRule)
+			}
+			rs.CustomRules = &rules.CustomRules{Enabled: true, Rules: list}
+		}
+	}
+	for name, setUp := range setUps {
+		for _, written := range []string{"文", "%E6%96%87", "%e6%96%87", "(%E6%96%87|文)"} {
+			if strings.HasPrefix(written, "(") && !strings.Contains(name, "list") && name != "allow matches" {
+				continue
+			}
+			t.Run(name+" "+written, func(t *testing.T) {
+				s := newV1Server(t)
+				setUp(s.configs.Get().Site("shop"), written)
+				var cases []uriCase
+				for _, uri := range inside {
+					cases = append(cases, uriCase{uri, "pass"})
+				}
+				for _, uri := range append(outside, around...) {
+					cases = append(cases, uriCase{uri, "block"})
+				}
+				askV1(t, s, "", cases)
+			})
+		}
+	}
+}
+
+// The same for exact entries.
+func TestV1ExactEntriesAreWrittenEitherWay(t *testing.T) {
+	for _, entry := range []string{"/文/a b", "/%E6%96%87/a%20b", "/%e6%96%87/%61 b"} {
+		t.Run(entry, func(t *testing.T) {
+			s := newV1Server(t)
+			s.configs.Get().Site("shop").Lists = config.NewListSet(
+				config.MustNewList("open", config.ListURL, action.ActionAllow, entry),
+				config.MustNewList("the_rest", config.ListURL, action.ActionBlock, "regex:"),
+			)
+			askV1(t, s, "", []uriCase{
+				{"/%E6%96%87/a%20b", "pass"},
+				{"/%e6%96%87/a%20b", "pass"},
+				{"/%E6%96%87/a%20b?x=1", "block"},
+				{"/%E6%96%87/a%20b#x", "block"},
+				{"//%E6%96%87/a%20b", "block"},
+				{"/x/../%E6%96%87/a%20b", "block"},
+				{"/%E6%96%87%2fa%20b", "block"},
+				{"/%E6%96%87/a%2520b", "block"},
+			})
+		})
+	}
+}
+
+// The way a client escapes a path must not get it past an expression that leaves something out:
+// "[^.]" is not meant for "%2e".
+func TestV1EscapesDoNotGetPastAnExclusion(t *testing.T) {
+	rest := customRule(t, "rest", action.ActionBlock, `true`)
+	for name, rule := range map[string]*rules.Rule{
+		"class":    customRule(t, "r", action.ActionAllow, `http.request.uri.path matches "^/[^.]*$"`),
+		"contains": customRule(t, "r", action.ActionAllow, `not http.request.uri.path contains "."`),
+		"escapes":  customRule(t, "r", action.ActionAllow, `http.request.uri.path matches "^/(%E6%96%87/)?[^.]*$"`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newV1Server(t)
+			s.configs.Get().Site("shop").CustomRules = &rules.CustomRules{Enabled: true, Rules: []*rules.Rule{rule, rest}}
+			askV1(t, s, "", []uriCase{
+				{"/a", "pass"}, {"/%E6%96%87/a", "pass"},
+				{"/a.php", "block"}, {"/a%2ephp", "block"}, {"/%E6%96%87/a%2Ephp", "block"},
+			})
+		})
+	}
+	// An expression about the escapes themselves still sees what the client typed.
+	s := newV1Server(t)
+	s.configs.Get().Site("shop").CustomRules = &rules.CustomRules{Enabled: true, Rules: []*rules.Rule{
+		customRule(t, "r", action.ActionBlock, `http.request.uri.path contains "%2e%2e" or http.request.uri.path matches "(?i)%0[ad]"`),
+	}}
+	askV1(t, s, "", []uriCase{{"/a/%2e%2e/b", "block"}, {"/a%0Ab", "block"}, {"/a/../b", "pass"}, {"/%E6%96%87", "pass"}})
 }

@@ -91,17 +91,24 @@ func TestListApplies(t *testing.T) {
 }
 
 // LetsOff is for lists that let a request off: an exact entry has to be typed as it is written,
-// and a regular expression has to match the path of every form.
+// apart from the escapes, and a regular expression has to match the path of every form.
 func TestListLetsOff(t *testing.T) {
-	list := listOf(t, "/health", "/a%20b", "/search?q=1", "/%zz", `regex:^/static/`, `regex:\.(css|js)$`, `regex:^/(%E6%96%87|文)/`, `regex:^/feed\?format=`)
+	list := listOf(t, "/health", "/a%20b", "/search?q=1", "/%zz", "/x/../y", "/图/a", "/图/100%25", `regex:^/static/`, `regex:\.(css|js)$`, `regex:^/文/`, `regex:^/%E7%AB%A0/`, `regex:^/page/[^.]*$`, `regex:^/feed\?format=`)
 	for target, want := range map[string]bool{
 		"/health":                true,
-		"/%68ealth":              false,
+		"/%68ealth":              true,
 		"//health":               false,
 		"/health?x":              false,
 		"/health#x":              false,
 		"/a%20b":                 true,
-		"/a%20%62":               false,
+		"/a%20%62":               true,
+		"/a%2520b":               false, // the path "/a%20b"
+		"/%E5%9B%BE/a":           true,
+		"/%E5%9B%BE%2Fa":         false,
+		"/%E5%9B%BE/100%25":      true,
+		"/%E5%9B%BE/100%2525":    false,
+		"/x/../y":                true,
+		"/y":                     false, // an entry with ".." is only what it says
 		"/search?q=1":            true,
 		"/search?q=%31":          false,
 		"/static/a":              true,
@@ -119,9 +126,17 @@ func TestListLetsOff(t *testing.T) {
 		"/account?x=.css":        false,
 		"/account?.js":           false,
 		"/account#.css":          false,
-		"/account/a%2ecss":       false,
+		"/account/a%2ecss":       true, // the file a.css
 		"/%E6%96%87/a":           true,
+		"/%e6%96%87/%61":         true,
 		"/%E6%96%87/../account":  false,
+		"/%E7%AB%A0/a":           true,
+		"/%e7%ab%a0/a":           true,
+		"/%E7%AB%A0/../account":  false,
+		"/%25E7%25AB%25A0/a":     false, // the path "/%E7%AB%A0/a"
+		"/page/a":                true,
+		"/page/a.php":            false,
+		"/page/a%2ephp":          false,
 		"/feed?format=css":       false,
 		// One expression has to match every form; two that match one each do not add up.
 		"/static/../%E6%96%87/a": false,
@@ -132,6 +147,22 @@ func TestListLetsOff(t *testing.T) {
 	} {
 		if got := list.LetsOff(uriform.Of(target)); got != want {
 			t.Errorf("LetsOff(%q) = %v, want %v", target, got, want)
+		}
+	}
+}
+
+// A rule that refers to a list has to know how the paths are written in it.
+func TestListEscapes(t *testing.T) {
+	for entry, want := range map[string]uriform.Escapes{
+		"/a b":         uriform.NoEscapes,
+		"/a%20b":       uriform.NeededEscapes,
+		"/c%2B":        uriform.ReservedEscapes,
+		"regex:^/文/":   uriform.NoEscapes,
+		"regex:^/%E6":  uriform.NeededEscapes,
+		"regex:^/c%2b": uriform.ReservedEscapes,
+	} {
+		if got := listOf(t, "/x", entry, "regex:^/y").Escapes(); got != want {
+			t.Errorf("Escapes with %q = %v, want %v", entry, got, want)
 		}
 	}
 }
@@ -162,7 +193,7 @@ func TestListAddRejects(t *testing.T) {
 
 func TestListNilAndEmpty(t *testing.T) {
 	var none *List
-	if none.Len() != 0 || none.Match("/") || none.Applies(uriform.Of("/")) || none.LetsOff(uriform.Of("/")) || none.NeedQuery() != nil {
+	if none.Len() != 0 || none.Escapes() != uriform.NoEscapes || none.Match("/") || none.Applies(uriform.Of("/")) || none.LetsOff(uriform.Of("/")) || none.NeedQuery() != nil {
 		t.Error("a nil list is not empty")
 	}
 	if empty := (&List{}); empty.Match("/") || empty.Applies(uriform.Of("/")) || empty.LetsOff(uriform.Of("/")) {

@@ -18,9 +18,18 @@ type List struct {
 	// exact holds the exact entries as they are written and as nginx would normalize them, each
 	// with the kinds of form it stands for.
 	exact map[string]uriform.Kind
+	// plain holds the exact entries with the escapes decoded that are only another way to write
+	// a character, see uriform.Forms.Plain.
+	plain map[string]struct{}
 	// written is the number of different exact entries.
 	written  int
-	patterns []*regexp.Regexp
+	patterns []pattern
+}
+
+// pattern is a regular expression, and how the path is written in it.
+type pattern struct {
+	*regexp.Regexp
+	escapes uriform.Escapes
 }
 
 // Len returns the number of entries.
@@ -37,12 +46,12 @@ func (l *List) Len() int {
 // characters that an entry was a regular expression; matched exactly it would never match, and
 // the rule it stood for would be gone without notice.
 func (l *List) Add(entry string) error {
-	if pattern, ok := strings.CutPrefix(entry, RegexPrefix); ok {
-		re, err := uriform.CompileRegexp(pattern)
+	if text, ok := strings.CutPrefix(entry, RegexPrefix); ok {
+		re, err := uriform.CompileRegexp(text)
 		if err != nil {
 			return fmt.Errorf("invalid regular expression: %w", err)
 		}
-		l.patterns = append(l.patterns, re)
+		l.patterns = append(l.patterns, pattern{re, uriform.EscapesIn(text)})
 		return nil
 	}
 	if strings.HasPrefix(entry, "^") || strings.HasSuffix(entry, "$") {
@@ -50,30 +59,50 @@ func (l *List) Add(entry string) error {
 	}
 	if l.exact == nil {
 		l.exact = make(map[string]uriform.Kind)
+		l.plain = make(map[string]struct{})
 	}
 	if l.exact[entry]&uriform.Raw == 0 {
 		l.written++
 	}
 	// An entry with a fragment, such as the "/#/login" a browser shows for a page an application
 	// draws by itself, is only what it says: without the fragment it would be the front page.
+	forms := uriform.Of(entry)
+	l.exact[entry] |= uriform.Raw
+	l.plain[forms.Plain()] = struct{}{}
 	if strings.Contains(entry, "#") {
-		l.exact[entry] |= uriform.Raw
 		return nil
 	}
-	uriform.Of(entry).Any(func(form uriform.Form) bool {
-		l.exact[form.URI] |= form.Kind
+	forms.Any(func(form uriform.Form) bool {
+		l.exact[form.Plain.URI] |= form.Kind &^ uriform.Raw
 		return false // go on to the next form
 	})
 	return nil
 }
 
 // Match reports whether s is one of the exact entries as written or matches one of the regular
-// expressions. It is for a custom rule, which tests the value of a field, one form at a time.
+// expressions. It is for a custom rule, which tests the value of a field, one spelling at a time.
 func (l *List) Match(s string) bool {
 	if l == nil {
 		return false
 	}
-	return l.exact[s]&uriform.Raw != 0 || l.matchesPattern(s)
+	return l.exact[s]&uriform.Raw != 0 || slices.ContainsFunc(l.patterns, func(p pattern) bool { return p.MatchString(s) })
+}
+
+// Escapes returns how the paths are written in the list. It is the most that any entry says.
+func (l *List) Escapes() uriform.Escapes {
+	escapes := uriform.NoEscapes
+	if l == nil {
+		return escapes
+	}
+	for entry, kind := range l.exact {
+		if kind&uriform.Raw != 0 {
+			escapes = max(escapes, uriform.EscapesIn(entry))
+		}
+	}
+	for _, p := range l.patterns {
+		escapes = max(escapes, p.escapes)
+	}
+	return escapes
 }
 
 // Applies reports whether a list that acts against requests applies to the request with the
@@ -84,34 +113,34 @@ func (l *List) Applies(forms uriform.Forms) bool {
 	if l == nil {
 		return false
 	}
+	if l.exact[forms.Target()]&uriform.Raw != 0 {
+		return true
+	}
 	return forms.Any(func(form uriform.Form) bool {
-		return l.exact[form.URI]&form.Kind != 0 || l.matchesPattern(form.URI)
+		return l.exact[form.Plain.URI]&form.Kind&^uriform.Raw != 0 || slices.ContainsFunc(l.patterns, func(p pattern) bool {
+			_, possibly := form.Ask(p.escapes, func(s uriform.Spelling) bool { return p.MatchString(s.URI) })
+			return possibly
+		})
 	})
 }
 
 // LetsOff reports whether a list that lets requests off applies to the request with the given
-// forms: the client typed an exact entry, or one regular expression matches the path of every
-// form. The query is left out for the expressions, because "\.css$" is meant for files and a
-// client can end the query of any request in ".css".
+// forms: the client typed an exact entry, if need be with other escapes, or one regular
+// expression matches the path of every form. The query is left out for the expressions, because
+// "\.css$" is meant for files and a client can end the query of any request in ".css".
 func (l *List) LetsOff(forms uriform.Forms) bool {
 	if l == nil || forms.Refused() {
 		return false
 	}
-	if l.exact[forms.Target()]&uriform.Raw != 0 {
+	if _, listed := l.plain[forms.Plain()]; listed {
 		return true
 	}
-	return slices.ContainsFunc(l.patterns, func(re *regexp.Regexp) bool {
-		return forms.All(func(form uriform.Form) bool { return re.MatchString(form.Path) })
+	return slices.ContainsFunc(l.patterns, func(p pattern) bool {
+		return forms.All(func(form uriform.Form) bool {
+			surely, _ := form.Ask(p.escapes, func(s uriform.Spelling) bool { return p.MatchString(s.Path) })
+			return surely
+		})
 	})
-}
-
-func (l *List) matchesPattern(s string) bool {
-	for _, re := range l.patterns {
-		if re.MatchString(s) {
-			return true
-		}
-	}
-	return false
 }
 
 // NeedQuery returns the entries LetsOff can never apply: regular expressions that only match

@@ -57,7 +57,7 @@ BASE_PORT=27000 KEEP_ARTIFACTS=1 bash tests/e2e/test.sh
 | --- | --- |
 | `routing` | Node identities and health, site selection by ID and the default site, feature overrides |
 | `connector` | Connector protocol v1: pass/deny decisions with the page as the response, sites named by ID, feature overrides, error answers without a decision, the statuses of a request Torii cannot read, public endpoints, and the same checks over the Unix socket |
-| `access` | IPv4, IPv6 and IPv4-mapped allow/block/challenge lists, exact and `regex:` URL entries, other spellings of a listed path (`//`, `..`, escapes), the order of the lists and nonmatches |
+| `access` | IPv4, IPv6 and IPv4-mapped allow/block/challenge lists, exact and `regex:` URL entries, other spellings of a listed path (`//`, `..`, escapes), paths listed with and without escapes, the order of the lists and nonmatches |
 | `custom_rules` | Feature-bit gating, Referer/User-Agent/method/IP conditions, block/challenge/allow/log actions, skip HTTPFlood, other spellings of a path, disabled rules, list precedence |
 | `scanner` | Feature-bit gating, block/challenge/observe by group and by single rule, the rule in the reason, escaped URIs and headers, requests that only look like a probe, the hit limit with the block and its expiry, skip Scanner and the `torii.scanner` field in custom rules |
 | `country` | Pinned US/AU/GB database records, default and unknown policies, missing database, rule precedence |

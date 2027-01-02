@@ -7,6 +7,7 @@ import (
 	"server_torii/internal/action"
 	"server_torii/internal/integrity"
 	"server_torii/internal/request"
+	"server_torii/internal/uriform"
 	"slices"
 	"strings"
 	"testing"
@@ -420,31 +421,71 @@ func TestEvalForms(t *testing.T) {
 		any, all  bool
 	}{
 		{"/admin/x", `starts_with(http.request.uri.path, "/admin/")`, true, true},
-		{"/%61dmin/x", `starts_with(http.request.uri.path, "/admin/")`, true, false},
+		// The same path with another escape is the same path.
+		{"/%61dmin/x", `starts_with(http.request.uri.path, "/admin/")`, true, true},
+		{"//admin/x", `starts_with(http.request.uri.path, "/admin/")`, true, false},
 		{"/admin/../x", `starts_with(http.request.uri.path, "/admin/")`, true, false},
 		{"/x", `starts_with(http.request.uri.path, "/admin/")`, false, false},
 		// "not" belongs to the expression: it is not "no form matches".
-		{"/%61dmin/x", `not starts_with(http.request.uri.path, "/admin/")`, true, false},
-		{"/admin/%78", `not starts_with(http.request.uri.path, "/admin/")`, false, false},
+		{"//admin/x", `not starts_with(http.request.uri.path, "/admin/")`, true, false},
+		{"/%61dmin/x", `not starts_with(http.request.uri.path, "/admin/")`, false, false},
+		{"/%61dmin", `http.request.uri.path ne "/admin"`, false, false},
+		{"//admin", `http.request.uri.path ne "/admin"`, true, false},
 		{"/b/%78", `not starts_with(http.request.uri.path, "/admin/")`, true, true},
 		// Two conditions have to hold for the same form.
 		{"/admin/../x", `starts_with(http.request.uri.path, "/admin/") and http.request.uri.path eq "/x"`, false, false},
 		{"/admin/../x", `starts_with(http.request.uri.path, "/admin/") or http.request.uri.path eq "/x"`, true, true},
 		{"/%61dmin", `http.request.uri.path in {"/admin" "/%61dmin"}`, true, true},
-		{"/%6fpen", `http.request.uri.path in $open`, true, false},
-		{"/%6fpen", `not http.request.uri.path in $open`, true, false},
+		{"/%6fpen", `http.request.uri.path in $open`, true, true},
+		{"/%6fpen", `not http.request.uri.path in $open`, false, false},
+		{"/./open", `http.request.uri.path in $open`, true, false},
+		{"/./open", `not http.request.uri.path in $open`, true, false},
 		{"/a%20b", `http.request.uri.path in $open`, true, true},
-		{"/a%20%62", `http.request.uri.path in $open`, true, false},
+		{"/a%20%62", `http.request.uri.path in $open`, true, true},
+		// A path is written with its characters or with escapes, in upper or lower case, and
+		// everything about it says the same.
+		{"/%E6%96%87/a", `starts_with(http.request.uri.path, "/文/")`, true, true},
+		{"/%E6%96%87/a", `starts_with(http.request.uri.path, "/%e6%96%87/")`, true, true},
+		{"/%e6%96%87/%61", `http.request.uri.path eq "/%E6%96%87/a"`, true, true},
+		{"/%E6%96%87/a", `http.request.uri.path ne "/文/a"`, false, false},
+		{"/%E6%96%87/a", `http.request.uri.path ne "/%e6%96%87/a"`, false, false},
+		{"/%E6%96%87/a", `http.request.uri.path matches "^/%E[4-9]%[89AB][0-9A-F]"`, true, true},
+		{"/%E6%96%87?q=%E6", `http.request.uri eq "/文?q=%E6"`, true, true},
+		{"/c%2B%2B/a", `http.request.uri.path in {"/c%2B%2B/a"}`, true, true},
+		{"/c++/a", `http.request.uri.path in {"/c%2B%2B/a"}`, true, true},
+		{"/%E6%96%87/../a", `starts_with(http.request.uri.path, "/文/")`, true, false},
+		{"/%E6%96%87/x/..%2F../a", `starts_with(http.request.uri.path, "/文/")`, true, false},
+		// What only the client chose counts against a request and never for it.
+		{"/a%2ephp", `http.request.uri.path matches "^/[^.]*$"`, true, false},
+		{"/a%2ephp", `not http.request.uri.path contains "%2e"`, true, false},
+		// A condition on the escapes is not about characters that nobody has to escape.
+		{"/c++/@me", `http.request.uri.path contains "%"`, false, false},
+		{"/c++/@me", `http.request.uri.path matches "%[0-9A-F]{2}"`, false, false},
+		{"/c%2B%2B", `http.request.uri.path contains "%"`, true, false},
+		{"/%E6%96%87/a%20b", `http.request.uri.path eq "/文/a%20b"`, true, true}, // as a browser shows it
+		{"/a%2ephp", `http.request.uri.path contains "%2e"`, true, false},
+		{"/%E6%96%87", `http.request.uri.path matches "^/[^文]"`, true, false},
+		// The same in every place of an expression.
+		{"/a%2ephp", `not (not http.request.uri.path contains "%2e")`, true, false},
+		{"/a%2ephp", `http.request.uri.path contains "%2e" and http.user_agent eq "agent"`, true, false},
+		{"/a%2ephp", `http.request.uri.path contains "%2e" or http.user_agent eq "agent"`, true, true},
+		{"/a%2ephp", `http.user_agent eq "agent" xor http.request.uri.path contains "%2e"`, true, false},
+		{"/a%2ephp", `http.user_agent eq "other" xor http.request.uri.path contains "%2e"`, true, false},
+		{"/a", `http.user_agent eq "agent" xor http.request.uri.path eq "/a"`, false, false},
+		{"/a", `http.user_agent eq "agent" xor http.request.uri.path eq "/b"`, true, true},
 		// Functions see the form, too.
-		{"/%41dmin", `lower(http.request.uri.path) eq "/admin"`, true, false},
-		{"/%61%62", `len(http.request.uri.path) eq 3`, true, false},
+		{"/%41dmin", `lower(http.request.uri.path) eq "/admin"`, true, true},
+		{"/%61%62", `len(http.request.uri.path) eq 3`, true, true},
+		{"/%61%62", `len(http.request.uri.path) gt 3`, true, false}, // as it was typed
 		{"/%2561dmin", `url_decode(http.request.uri.path) eq "/admin"`, true, false},
-		{"/x.p%68p", `http.request.uri.path.extension eq "php"`, true, false},
+		{"/%E6%96%87", `url_decode(http.request.uri.path) eq "/文"`, true, true},
+		{"/x.p%68p", `http.request.uri.path.extension eq "php"`, true, true},
+		{"/x.p%68p", `http.request.uri.path.extension ne "php"`, false, false},
 		{"/x.css#.PHP", `http.request.uri.path.extension eq "css"`, true, true},
 		// http.request.uri has the query as it was typed, and the fragment in the typed form only.
 		{"/v%69ew?a=%31#x", `http.request.uri eq "/view?a=%31"`, true, false},
 		{"/v%69ew?a=%31#x", `http.request.uri eq "/v%69ew?a=%31#x"`, true, false},
-		{"/view?", `http.request.uri eq "/view"`, true, false},
+		{"/view?", `http.request.uri eq "/view"`, true, true},
 		{"/x#.css", `ends_with(http.request.uri, ".css")`, true, false},
 		// What the request says elsewhere does not depend on the form.
 		{"/%61?a=%31&b=/../", `http.request.uri.query eq "a=%31&b=/../"`, true, true},
@@ -453,10 +494,10 @@ func TestEvalForms(t *testing.T) {
 		// merge_slashes: /private/x when it is off and /x when it is on.
 		{"/%70rivate//../x", `http.request.uri.path eq "/private/x"`, true, false},
 		{"/%70rivate//../x", `http.request.uri.path eq "/x"`, true, false},
-		{"/%70rivate//../x", `http.request.uri.path in {"/x" "/private/x" "/%70rivate//../x"}`, true, true},
+		{"/%70rivate//../x", `http.request.uri.path in {"/x" "/private/x" "/private//../x"}`, true, true},
 		// An escaped line break is part of the path and matched by a dot.
-		{"/%70rivate/%0a", `http.request.uri.path matches "^/private/.*$"`, true, false},
-		{"/%70rivate/%0a", `http.request.uri.path wildcard "/private/*"`, true, false},
+		{"/%70rivate/%0a", `http.request.uri.path matches "^/private/.*$"`, true, true},
+		{"/%70rivate/%0a", `http.request.uri.path wildcard "/private/*"`, true, true},
 		// nginx refuses the target: a rule against it may match, none lets it off.
 		{"/open/%zz", `starts_with(http.request.uri.path, "/open/")`, true, false},
 		{"/open/../..", `true`, true, false},
@@ -484,8 +525,9 @@ func (l stubLists) IPMatcher(name string) (func(netip.Addr) bool, error) {
 	return nil, fmt.Errorf("no IP list named %q", name)
 }
 
-func (l stubLists) StringMatcher(name string) (func(string) bool, error) {
-	return func(s string) bool { return slices.Contains(l[name], s) }, nil
+func (l stubLists) StringMatcher(name string) (func(string) bool, uriform.Escapes, error) {
+	escapes := uriform.EscapesIn(strings.Join(l[name], "\n"))
+	return func(s string) bool { return slices.Contains(l[name], s) }, escapes, nil
 }
 
 // The action of a rule says which of the two questions it asks.
@@ -503,7 +545,7 @@ func TestRuleMatchesByAction(t *testing.T) {
 		action.ActionContinue:  false,
 	} {
 		rule := &Rule{ID: "r", Action: act, Program: prog}
-		for uri, want := range map[string]bool{"/a/x": true, "/b/x": false, "/a/../b/x": want, "/b/../a/x": want, "/%61/x": want} {
+		for uri, want := range map[string]bool{"/a/x": true, "/b/x": false, "/a/../b/x": want, "/b/../a/x": want, "//a/x": want, "/%61/x": true} {
 			if got := rule.Matches(NewContext(&request.UserRequest{RemoteIP: "192.0.2.1", Uri: uri}, nil)); got != want {
 				t.Errorf("%s %s: Matches = %v, want %v", act, uri, got, want)
 			}
